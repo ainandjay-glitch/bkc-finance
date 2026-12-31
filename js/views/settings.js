@@ -14,7 +14,6 @@ import {
   createDonor,
   bulkCreateDonors,
   deleteDonor,
-  createIncomeTag,
   inviteTeamMember,
   updateTeamMemberPermissions,
   removeTeamMember,
@@ -337,26 +336,13 @@ export function renderSettingsView(container) {
             </form>
           ` : ''}
 
-          <div class="chip-list" style="margin-bottom:20px;">
+          <div class="chip-list">
             ${state.offeringTypes.map(ot => `
               <div class="manage-chip">
                 ${renderPill(ot.name, ot.color)}
                 ${canWriteSettings ? `<button class="chip-del" data-del-ot="${ot.id}" title="삭제">✕</button>` : ''}
               </div>
             `).join('')}
-          </div>
-
-          <div class="divider"></div>
-          <h3 class="sub-heading">수입 상위 태그 (Income Tags)</h3>
-          ${canWriteSettings ? `
-            <form id="add-inc-tag-form" class="form-row-inline" style="margin-bottom:10px;">
-              <input id="set-it-code" type="text" required placeholder="코드 (예: 105)" style="width:95px;" />
-              <input id="set-it-name" type="text" required placeholder="태그명 (예: Bank Interest)" style="flex:1;" />
-              <button type="submit" class="btn btn-secondary btn-sm">추가</button>
-            </form>
-          ` : ''}
-          <div class="chip-list">
-            ${state.incomeTags.map(t => renderPill(tagLabel(t), t.color)).join('')}
           </div>
         </section>
       </div>
@@ -656,18 +642,6 @@ export function renderSettingsView(container) {
     });
   });
 
-  document.getElementById('add-inc-tag-form')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const code = document.getElementById('set-it-code').value.trim();
-    const name = document.getElementById('set-it-name').value.trim();
-    try {
-      await createIncomeTag({ code, name, color: '#10b981' });
-      showToast(`"${code}_${name}" 수입 태그가 추가되었습니다.`, 'success');
-    } catch (err) {
-      showToast(`추가 실패: ${err.message}`, 'error');
-    }
-  });
-
   document.getElementById('add-single-donor-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const name = document.getElementById('set-donor-name').value.trim();
@@ -711,7 +685,6 @@ export function renderSettingsView(container) {
       fiscalYear: state.selectedYear,
       offeringTypes: state.offeringTypes,
       donors: state.donors,
-      incomeTags: state.incomeTags,
       incomeBatches: state.incomeBatches,
       incomeItems: state.incomeItems,
       expenseCategories: state.expenseCategories,

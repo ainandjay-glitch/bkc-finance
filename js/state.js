@@ -93,7 +93,6 @@ export const state = {
   // Data from Supabase
   offeringTypes: [],
   donors: [],
-  incomeTags: [],
   incomeBatches: [],
   incomeItems: [],
   expenseCategories: [],
@@ -235,7 +234,6 @@ export async function loadAllData() {
     dashSummaryRes,
     offeringTypesRes,
     donorsRes,
-    incomeTagsRes,
     incomeBatchesRes,
     expenseCatsRes,
     budgetsRes,
@@ -249,9 +247,6 @@ export async function loadAllData() {
       : Promise.resolve({ data: [], error: null }),
     (canInc || canSet)
       ? supabase.from('donors').select('*').order('name')
-      : Promise.resolve({ data: [], error: null }),
-    (canInc || canSet)
-      ? supabase.from('income_tags').select('*').order('sort_order').order('code')
       : Promise.resolve({ data: [], error: null }),
     canInc
       ? supabase.from('income_batches').select('*').eq('fiscal_year', year).order('entry_date', { ascending: false }).order('id', { ascending: false })
@@ -269,7 +264,7 @@ export async function loadAllData() {
 
   const errors = [
     dashSummaryRes.error, offeringTypesRes.error, donorsRes.error,
-    incomeTagsRes.error, incomeBatchesRes.error, expenseCatsRes.error,
+    incomeBatchesRes.error, expenseCatsRes.error,
     budgetsRes.error, expensesRes.error,
   ].filter(Boolean);
 
@@ -281,7 +276,6 @@ export async function loadAllData() {
   state.dashboardSummary = dashSummaryRes.data || null;
   state.offeringTypes = offeringTypesRes.data || [];
   state.donors = donorsRes.data || [];
-  state.incomeTags = incomeTagsRes.data || [];
   state.incomeBatches = incomeBatchesRes.data || [];
   state.expenseCategories = expenseCatsRes.data || [];
   state.budgets = budgetsRes.data || [];
@@ -555,7 +549,6 @@ export function getIncomeBreakdown() {
   }
 
   const typeMap = new Map(state.offeringTypes.map(t => [t.id, t]));
-  const tagMap = new Map(state.incomeTags.map(t => [t.id, t]));
   const totals = new Map();
 
   for (const batch of state.incomeBatches) {
@@ -570,9 +563,8 @@ export function getIncomeBreakdown() {
         totals.set(label, cur);
       }
     } else {
-      const tag = tagMap.get(batch.tag_id);
-      const label = tag ? `${tag.code}_${tag.name}` : '기타 수입';
-      const color = tag ? tag.color : '#10b981';
+      const label = '일괄 수입';
+      const color = '#10b981';
       const amt = Number(batch.total_amount ?? batch.manual_amount ?? 0);
       if (amt > 0) {
         const cur = totals.get(label) || { label, color, amount: 0 };

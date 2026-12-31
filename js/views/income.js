@@ -31,7 +31,6 @@ import {
 
 export function renderIncomeView(container) {
   const canWrite = canWriteTab('income');
-  const tagMap = new Map(state.incomeTags.map(t => [t.id, t]));
   const typeMap = new Map(state.offeringTypes.map(t => [t.id, t]));
   const donorMap = new Map(state.donors.map(d => [d.id, d]));
 
@@ -62,7 +61,7 @@ export function renderIncomeView(container) {
   const totalFilteredIncome = filteredBatches.reduce((s, b) => s + getBatchEffectiveTotal(b), 0);
 
   if (selectedBatch) {
-    renderBatchDetailSheet(container, selectedBatch, { tagMap, typeMap, donorMap, canWrite });
+    renderBatchDetailSheet(container, selectedBatch, { typeMap, donorMap, canWrite });
     return;
   }
 
@@ -100,7 +99,6 @@ export function renderIncomeView(container) {
               <thead>
                 <tr>
                   <th>Title (항목명)</th>
-                  <th>Tags</th>
                   <th>Date</th>
                   <th>Month</th>
                   <th class="text-right">건수</th>
@@ -110,7 +108,6 @@ export function renderIncomeView(container) {
               </thead>
               <tbody>
                 ${filteredBatches.map(b => {
-                  const tag = tagMap.get(b.tag_id);
                   const items = getItemsForBatch(b.id);
                   const total = getBatchEffectiveTotal(b);
                   const mObj = MONTHS[(b.entry_month || 1) - 1];
@@ -122,7 +119,6 @@ export function renderIncomeView(container) {
                           <strong>${escapeHtml(b.title)}</strong>
                         </div>
                       </td>
-                      <td>${tag ? renderPill(tagLabel(tag), tag.color) : '<span class="text-muted">-</span>'}</td>
                       <td>${formatDateDisplay(b.entry_date)}</td>
                       <td>
                         <span class="month-inline">
@@ -192,9 +188,8 @@ export function renderIncomeView(container) {
 }
 
 // Notion Image 2 Style Itemized Offering Sheet!
-function renderBatchDetailSheet(container, batch, { tagMap, typeMap, donorMap, canWrite }) {
+function renderBatchDetailSheet(container, batch, { typeMap, donorMap, canWrite }) {
   const items = getItemsForBatch(batch.id);
-  const tag = tagMap.get(batch.tag_id);
   const mObj = MONTHS[(batch.entry_month || 1) - 1];
   const { deposit: batchDeposit, cash: batchCash, total } = getBatchMethodBreakdown(batch);
 
@@ -300,10 +295,6 @@ function renderBatchDetailSheet(container, batch, { tagMap, typeMap, donorMap, c
       <div class="card notion-sheet-head">
         <h1 class="notion-title">${escapeHtml(batch.title)}</h1>
         <div class="notion-props">
-          <div class="prop-row">
-            <span class="prop-label">Tags</span>
-            <span class="prop-val">${tag ? renderPill(tagLabel(tag), tag.color) : '<span class="text-muted">미지정</span>'}</span>
-          </div>
           <div class="prop-row">
             <span class="prop-label">Amount</span>
             <span class="prop-val">
@@ -486,7 +477,6 @@ function openNewBatchModal(existing = null) {
   const defaultDate = existing?.entry_date || (state.selectedYear === new Date().getFullYear() ? todayISO() : `${state.selectedYear}-01-01`);
   const wk = getISOWeekNumber(defaultDate);
   const defaultTitle = existing?.title || `WK${String(wk).padStart(2, '0')}_주일헌금`;
-  const defaultTagId = existing?.tag_id || state.incomeTags[0]?.id || '';
 
   const close = openModal(`
     <div class="modal-header">
@@ -498,17 +488,9 @@ function openNewBatchModal(existing = null) {
         <label for="bm-title">항목명 (Title)</label>
         <input id="bm-title" type="text" required value="${escapeHtml(defaultTitle)}" placeholder="예: WK40_주일헌금" />
       </div>
-      <div class="form-row-2">
-        <div class="field">
-          <label for="bm-date">날짜 (Date)</label>
-          <input id="bm-date" type="date" required value="${escapeHtml(defaultDate)}" />
-        </div>
-        <div class="field">
-          <label for="bm-tag">태그 (Tag)</label>
-          <select id="bm-tag">
-            ${state.incomeTags.map(t => `<option value="${t.id}" ${Number(defaultTagId) === t.id ? 'selected' : ''}>${escapeHtml(tagLabel(t))}</option>`).join('')}
-          </select>
-        </div>
+      <div class="field">
+        <label for="bm-date">날짜 (Date)</label>
+        <input id="bm-date" type="date" required value="${escapeHtml(defaultDate)}" />
       </div>
       <div class="field">
         <label for="bm-manual">일괄 금액 (£ · 선택사항)</label>
@@ -544,7 +526,7 @@ function openNewBatchModal(existing = null) {
     const payload = {
       title: document.getElementById('bm-title').value.trim(),
       entry_date: document.getElementById('bm-date').value,
-      tag_id: document.getElementById('bm-tag').value ? Number(document.getElementById('bm-tag').value) : null,
+      tag_id: null,
       manual_amount: document.getElementById('bm-manual').value,
       notes: document.getElementById('bm-notes').value.trim(),
     };
@@ -557,7 +539,6 @@ function openNewBatchModal(existing = null) {
         await updateIncomeBatch(existing.id, {
           title: payload.title,
           entry_date: payload.entry_date,
-          tag_id: payload.tag_id,
           manual_amount: payload.manual_amount !== '' ? Number(payload.manual_amount) : null,
           notes: payload.notes || null,
         });

@@ -36,7 +36,6 @@ export function subscribeRealtime(onTableChange, onStatusChange) {
   const tables = [
     'offering_types',
     'donors',
-    'income_tags',
     'income_batches',
     'income_items',
     'expense_categories',

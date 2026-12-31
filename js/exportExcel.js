@@ -104,13 +104,11 @@ export function exportFullExcel() {
 
   // 3 & 4. Income Sheets (only if user has Income read permission!)
   if (canReadTab('income')) {
-    const tagMap = new Map(state.incomeTags.map(t => [t.id, t]));
     const typeMap = new Map(state.offeringTypes.map(t => [t.id, t]));
     const donorMap = new Map(state.donors.map(d => [d.id, d]));
 
     const sortedBatches = [...state.incomeBatches].sort((a, b) => (a.entry_date || '').localeCompare(b.entry_date || ''));
     const batchRows = sortedBatches.map(b => {
-      const tag = tagMap.get(b.tag_id);
       const items = getItemsForBatch(b.id);
       const monthNum = b.entry_month || Number((b.entry_date || '').split('-')[1]) || 1;
       return {
@@ -118,7 +116,6 @@ export function exportFullExcel() {
         Month: monthNum,
         Quarter: `Q${getQuarter(monthNum)}`,
         Title: b.title,
-        Tag: tag ? tagLabel(tag) : '',
         'Line Items': items.length,
         'Total Amount (£)': Number(getBatchEffectiveTotal(b).toFixed(2)),
         Notes: b.notes || '',
@@ -127,14 +124,13 @@ export function exportFullExcel() {
 
     const wsIncomeBatches = XLSX.utils.json_to_sheet(batchRows.length ? batchRows : [{ Message: 'No income batches for this year' }]);
     wsIncomeBatches['!cols'] = [
-      { wch: 13 }, { wch: 8 }, { wch: 9 }, { wch: 24 }, { wch: 18 }, { wch: 11 }, { wch: 17 }, { wch: 30 },
+      { wch: 13 }, { wch: 8 }, { wch: 9 }, { wch: 24 }, { wch: 11 }, { wch: 17 }, { wch: 30 },
     ];
     XLSX.utils.book_append_sheet(wb, wsIncomeBatches, 'Income_Summary');
     sheetsAdded++;
 
     const detailRows = [];
     for (const b of sortedBatches) {
-      const tag = tagMap.get(b.tag_id);
       const items = getItemsForBatch(b.id);
       const monthNum = b.entry_month || Number((b.entry_date || '').split('-')[1]) || 1;
 
@@ -153,7 +149,6 @@ export function exportFullExcel() {
             Month: monthNum,
             Quarter: `Q${getQuarter(monthNum)}`,
             Batch: b.title,
-            Tag: tag ? tagLabel(tag) : '',
             '헌금 (Offering Type)': ot ? ot.name : '',
             '헌금 드린 사람 (Donor)': donor ? donor.name : '',
             '금액 (£)': Number(Number(item.amount || 0).toFixed(2)),
@@ -166,7 +161,6 @@ export function exportFullExcel() {
           Month: monthNum,
           Quarter: `Q${getQuarter(monthNum)}`,
           Batch: b.title,
-          Tag: tag ? tagLabel(tag) : '',
           '헌금 (Offering Type)': '(Lump Sum)',
           '헌금 드린 사람 (Donor)': '',
           '금액 (£)': Number(getBatchEffectiveTotal(b).toFixed(2)),
@@ -177,7 +171,7 @@ export function exportFullExcel() {
 
     const wsIncomeDetails = XLSX.utils.json_to_sheet(detailRows.length ? detailRows : [{ Message: 'No income details for this year' }]);
     wsIncomeDetails['!cols'] = [
-      { wch: 13 }, { wch: 8 }, { wch: 9 }, { wch: 22 }, { wch: 16 },
+      { wch: 13 }, { wch: 8 }, { wch: 9 }, { wch: 22 },
       { wch: 20 }, { wch: 22 }, { wch: 14 }, { wch: 26 },
     ];
     XLSX.utils.book_append_sheet(wb, wsIncomeDetails, 'Income_Details');
