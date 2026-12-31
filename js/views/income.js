@@ -109,7 +109,7 @@ export function renderIncomeView(container) {
       ` : `
         <div class="card table-card">
           <div class="table-wrap">
-            <table class="data-table">
+            <table class="data-table income-list-table">
               <thead>
                 <tr>
                   <th>Title (항목명)</th>
@@ -131,22 +131,22 @@ export function renderIncomeView(container) {
                   const mObj = MONTHS[(b.entry_month || 1) - 1];
                   return `
                     <tr class="clickable-row" data-open-batch="${b.id}">
-                      <td>
+                      <td class="col-title">
                         <div class="row-title-cell">
                           <span class="doc-icon">📄</span>
                           <strong>${escapeHtml(b.title)}</strong>
                         </div>
                       </td>
-                      <td>${formatDateDisplay(b.entry_date)}</td>
-                      <td>
+                      <td class="col-date">${formatDateDisplay(b.entry_date)}</td>
+                      <td class="col-month">
                         <span class="month-inline">
                           <span class="month-dot-sm" style="border-color:${mObj?.color || '#64748b'};"></span>
                           ${mObj ? mObj.name : ''}
                         </span>
                       </td>
-                      <td class="text-right text-muted">${items.length > 0 ? `${items.length}건` : '일괄'}</td>
-                      <td class="text-right"><strong class="text-emerald">${formatGBP(total)}</strong></td>
-                      <td class="text-right" onclick="event.stopPropagation()">
+                      <td class="text-right text-muted col-count">${items.length > 0 ? `${items.length}건` : '일괄'}</td>
+                      <td class="text-right col-amount"><strong class="text-emerald">${formatGBP(total)}</strong></td>
+                      <td class="text-right col-actions" onclick="event.stopPropagation()">
                         <button class="btn-icon-sm" title="열기" data-open-batch="${b.id}">열기</button>
                         ${canWrite ? `<button class="btn-icon-sm text-rose" title="삭제" data-del-batch="${b.id}">삭제</button>` : ''}
                       </td>
@@ -237,14 +237,14 @@ function renderBatchDetailSheet(container, batch, { typeMap, donorMap, canWrite 
     const ot = typeMap.get(it.offering_type_id);
     const dn = donorMap.get(it.donor_id);
     return `
-      <tr>
-        <td class="text-muted">${displayIdx}</td>
-        <td>${ot ? renderPill(ot.name, ot.color) : '<span class="text-muted">-</span>'}</td>
-        <td><span class="donor-chip">${escapeHtml(dn ? dn.name : '-')}</span></td>
-        <td class="text-right"><strong>${formatGBP(it.amount)}</strong></td>
-        <td class="text-muted">${escapeHtml(it.memo || '')}</td>
+      <tr class="offering-item-row">
+        <td class="text-muted col-idx">${displayIdx}</td>
+        <td class="col-otype">${ot ? renderPill(ot.name, ot.color) : '<span class="text-muted">-</span>'}</td>
+        <td class="col-donor"><span class="donor-chip">${escapeHtml(dn ? dn.name : '-')}</span></td>
+        <td class="text-right col-amount"><strong>${formatGBP(it.amount)}</strong></td>
+        <td class="text-muted col-memo">${escapeHtml(it.memo || '')}</td>
         ${canWrite ? `
-          <td class="text-right nowrap">
+          <td class="text-right nowrap col-actions">
             <button class="btn-icon-sm" data-edit-item="${it.id}">수정</button>
             <button class="btn-icon-sm text-rose" data-del-item="${it.id}">삭제</button>
           </td>

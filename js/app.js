@@ -217,7 +217,7 @@ function renderApp() {
               </svg>
             </div>
             <div>
-              <div class="brand-title">BKC Finance <span class="brand-year">(${state.selectedYear})</span></div>
+              <div class="brand-title">BKC Finance <span class="brand-year hide-xs">(${state.selectedYear})</span></div>
             </div>
           </div>
 

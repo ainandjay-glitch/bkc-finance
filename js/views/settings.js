@@ -227,7 +227,7 @@ export function renderSettingsView(container) {
         </div>
 
         <div class="table-wrap">
-          <table class="data-table">
+          <table class="data-table budget-table">
             <thead>
               <tr>
                 <th>지출 코드 항목</th>
@@ -241,22 +241,22 @@ export function renderSettingsView(container) {
             <tbody>
               ${budgetSummary.rows.map(r => `
                 <tr data-budget-row="${r.category.id}" data-spent="${r.spent}">
-                  <td>${renderPill(tagLabel(r.category), r.category.color)}</td>
-                  <td>
+                  <td class="col-bcat">${renderPill(tagLabel(r.category), r.category.color)}</td>
+                  <td class="col-bamt" data-mobile-label="연간 예산 (£)">
                     <input type="number" class="table-input budget-amount-input" data-cat-id="${r.category.id}"
                            step="1" min="0" value="${r.annualBudget || ''}" placeholder="0" inputmode="decimal"
                            ${canWriteSettings ? '' : 'disabled'} />
                   </td>
-                  <td>
+                  <td class="col-bthresh" data-mobile-label="경고 기준 (%)">
                     <input type="number" class="table-input budget-thresh-input" data-cat-id="${r.category.id}"
                            step="1" min="50" max="100" value="${r.thresholdPct || 90}"
                            ${canWriteSettings ? '' : 'disabled'} />
                   </td>
-                  <td class="text-right"><strong>${formatGBPShort(r.spent)}</strong></td>
-                  <td class="text-right budget-rem-cell ${r.annualBudget > 0 && r.remaining < 0 ? 'text-rose' : ''}">
+                  <td class="text-right col-bspent" data-mobile-label="사용"><strong>${formatGBPShort(r.spent)}</strong></td>
+                  <td class="text-right budget-rem-cell col-brem ${r.annualBudget > 0 && r.remaining < 0 ? 'text-rose' : ''}" data-mobile-label="잔여">
                     ${r.annualBudget > 0 ? formatGBPShort(r.remaining) : '-'}
                   </td>
-                  <td class="text-right budget-status-cell">
+                  <td class="text-right budget-status-cell col-bstatus">
                     ${r.status === 'over'
                       ? '<span class="badge badge-danger">🚨 초과</span>'
                       : r.status === 'warning'
@@ -269,13 +269,13 @@ export function renderSettingsView(container) {
               `).join('')}
             </tbody>
             <tfoot>
-              <tr class="table-sum-row">
-                <td><strong>전체 예산 합계</strong></td>
-                <td><strong id="budget-total-val">${formatGBPShort(budgetSummary.totalBudget)}</strong></td>
-                <td></td>
-                <td class="text-right"><strong id="budget-spent-total-val">${formatGBPShort(budgetSummary.totalExpensesAll)}</strong></td>
-                <td class="text-right"><strong id="budget-rem-total-val" class="${budgetSummary.totalBudget > 0 && budgetSummary.overallRemaining < 0 ? 'text-rose' : ''}">${budgetSummary.totalBudget > 0 ? formatGBPShort(budgetSummary.overallRemaining) : '-'}</strong></td>
-                <td class="text-right"><strong id="budget-pct-total-val">${budgetSummary.totalBudget > 0 ? `${budgetSummary.overallUsedPct.toFixed(1)}%` : '-'}</strong></td>
+              <tr class="table-sum-row budget-sum-row">
+                <td class="col-sum-label"><strong>전체 예산 합계</strong></td>
+                <td class="col-sum-budget" data-mobile-label="총 예산"><strong id="budget-total-val">${formatGBPShort(budgetSummary.totalBudget)}</strong></td>
+                <td class="col-sum-empty"></td>
+                <td class="text-right col-sum-spent" data-mobile-label="총 사용"><strong id="budget-spent-total-val">${formatGBPShort(budgetSummary.totalExpensesAll)}</strong></td>
+                <td class="text-right col-sum-rem" data-mobile-label="총 잔여"><strong id="budget-rem-total-val" class="${budgetSummary.totalBudget > 0 && budgetSummary.overallRemaining < 0 ? 'text-rose' : ''}">${budgetSummary.totalBudget > 0 ? formatGBPShort(budgetSummary.overallRemaining) : '-'}</strong></td>
+                <td class="text-right col-sum-pct" data-mobile-label="사용률"><strong id="budget-pct-total-val">${budgetSummary.totalBudget > 0 ? `${budgetSummary.overallUsedPct.toFixed(1)}%` : '-'}</strong></td>
               </tr>
             </tfoot>
           </table>
@@ -457,17 +457,17 @@ export function renderSettingsView(container) {
                     const canUndoRow = (admin || l.actor_user_id === state.user?.id) && undoableIds.has(l.id);
                     return `
                       <tr class="${l.is_undone ? 'log-row-undone' : ''}">
-                        <td class="nowrap text-muted" style="font-size:0.8rem;">${formatDateTime(l.created_at)}</td>
-                        <td>
+                        <td class="nowrap text-muted col-log-time" style="font-size:0.8rem;">${formatDateTime(l.created_at)}</td>
+                        <td class="col-log-actor">
                           <div class="log-actor">
                             <strong>${escapeHtml(l.actor_name)}</strong>
                             ${l.actor_role === 'admin' ? '<span class="badge badge-neutral" style="font-size:0.66rem;">Admin</span>' : ''}
                           </div>
                           <div class="log-email">${escapeHtml(l.actor_email)}</div>
                         </td>
-                        <td>${actionBadge(l.action)}</td>
-                        <td class="log-summary-cell">${escapeHtml(l.summary)}</td>
-                        <td class="text-right nowrap">
+                        <td class="col-log-action">${actionBadge(l.action)}</td>
+                        <td class="log-summary-cell col-log-summary">${escapeHtml(l.summary)}</td>
+                        <td class="text-right nowrap col-log-undo">
                           ${l.is_undone
                             ? `<span class="status-unbudgeted">취소됨${l.undone_by_name ? ` (${escapeHtml(l.undone_by_name)})` : ''}</span>`
                             : canUndoRow

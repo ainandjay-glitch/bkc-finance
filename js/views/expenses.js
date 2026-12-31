@@ -137,7 +137,7 @@ export function renderExpensesView(container) {
 
                 ${isOpen ? `
                   <div class="table-wrap">
-                    <table class="data-table">
+                    <table class="data-table expense-table">
                       <thead>
                         <tr>
                           <th>Source (지출 내역)</th>
@@ -155,8 +155,8 @@ export function renderExpensesView(container) {
                         ${rows.map(exp => {
                           const cats = getExpenseCategoriesForExpense(exp.id);
                           return `
-                            <tr>
-                              <td>
+                            <tr class="expense-item-row">
+                              <td class="col-source">
                                 <div class="row-title-cell">
                                   <span class="doc-icon">📄</span>
                                   <div>
@@ -165,17 +165,17 @@ export function renderExpensesView(container) {
                                   </div>
                                 </div>
                               </td>
-                              <td class="text-right"><strong>${formatGBP(exp.amount)}</strong></td>
-                              <td>
+                              <td class="text-right col-amount"><strong>${formatGBP(exp.amount)}</strong></td>
+                              <td class="col-tags">
                                 <div class="pill-wrap">
                                   ${cats.length
                                     ? cats.map(c => renderPill(tagLabel(c), c.color)).join('')
                                     : '<span class="text-muted">미분류</span>'}
                                 </div>
                               </td>
-                              <td class="nowrap">${formatDateDisplay(exp.expense_date)}</td>
+                              <td class="nowrap col-date">${formatDateDisplay(exp.expense_date)}</td>
                               ${canWrite ? `
-                                <td class="text-right nowrap">
+                                <td class="text-right nowrap col-actions">
                                   <button class="btn-icon-sm" data-edit-exp="${exp.id}">수정</button>
                                   <button class="btn-icon-sm text-rose" data-del-exp="${exp.id}">삭제</button>
                                 </td>
