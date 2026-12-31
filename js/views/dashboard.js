@@ -41,6 +41,7 @@ export function renderDashboardView(container) {
     totalIncome,
     totalIncomeDeposit,
     totalIncomeCash,
+    totalIncomeCard,
     totalExpenses,
     netSaving,
     incomeBatchCount,
@@ -87,8 +88,8 @@ export function renderDashboardView(container) {
         </div>
       ` : ''}
 
-      <!-- Clean KPI Summary Row: Income(입금), Income(현금), Expenses, Net Saving, Budget -->
-      <section class="kpi-grid kpi-grid-5">
+      <!-- Clean KPI Summary Row (3x2 balanced grid): Income(입금/현금/카드) + Expenses / Net / Budget -->
+      <section class="kpi-grid kpi-grid-6">
         <div class="kpi-card">
           <div class="kpi-label">Income (입금)</div>
           <div class="kpi-value text-emerald">${formatGBP(totalIncomeDeposit)}</div>
@@ -100,6 +101,11 @@ export function renderDashboardView(container) {
           <div class="kpi-sub">총 수입 ${formatGBPShort(totalIncome)} 중 ${totalIncome > 0 ? `${((totalIncomeCash / totalIncome) * 100).toFixed(0)}%` : '0%'}</div>
         </div>
         <div class="kpi-card">
+          <div class="kpi-label">Income (카드)</div>
+          <div class="kpi-value text-indigo">${formatGBP(totalIncomeCard)}</div>
+          <div class="kpi-sub">총 수입 ${formatGBPShort(totalIncome)} 중 ${totalIncome > 0 ? `${((totalIncomeCard / totalIncome) * 100).toFixed(0)}%` : '0%'}</div>
+        </div>
+        <div class="kpi-card">
           <div class="kpi-label">Expenses (${year})</div>
           <div class="kpi-value text-rose">${formatGBP(totalExpenses)}</div>
           <div class="kpi-sub">${expenseCount}건 지출 기록</div>
@@ -109,7 +115,7 @@ export function renderDashboardView(container) {
           <div class="kpi-value ${netSaving >= 0 ? 'text-slate' : 'text-rose'}">${formatGBP(netSaving, { showSign: true })}</div>
           <div class="kpi-sub">총 수입(${incomeBatchCount}건) − 지출</div>
         </div>
-        <div class="kpi-card kpi-card-budget ${budget.overallStatus === 'over' ? 'kpi-danger' : budget.overallStatus === 'warning' ? 'kpi-warn' : ''}">
+        <div class="kpi-card ${budget.overallStatus === 'over' ? 'kpi-danger' : budget.overallStatus === 'warning' ? 'kpi-warn' : ''}">
           <div class="kpi-label">Annual Budget Usage</div>
           ${budget.totalBudget > 0 ? `
             <div class="kpi-value">
@@ -289,6 +295,10 @@ export function renderDashboardView(container) {
                 <span class="month-stat-val text-teal">${formatGBPShort(m.incomeCash)}</span>
               </div>
               <div class="month-stat">
+                <span class="month-stat-label">Income(카드):</span>
+                <span class="month-stat-val text-indigo">${formatGBPShort(m.incomeCard)}</span>
+              </div>
+              <div class="month-stat">
                 <span class="month-stat-label">Expenses:</span>
                 <span class="month-stat-val text-rose">${formatGBPShort(m.expenses)}</span>
               </div>
@@ -380,6 +390,7 @@ function renderCharts(flow, incomeBreak, expenseBreak) {
                   ` 당월 Net: ${formatGBP(m.net, { showSign: true })}`,
                   ` Income(입금): ${formatGBP(m.incomeDeposit)}`,
                   ` Income(현금): ${formatGBP(m.incomeCash)}`,
+                  ` Income(카드): ${formatGBP(m.incomeCard)}`,
                   ` Expenses: ${formatGBP(m.expenses)}`,
                 ];
               },

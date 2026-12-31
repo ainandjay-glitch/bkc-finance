@@ -25,6 +25,7 @@ export function exportFullExcel() {
     const flow = getMonthlyFinanceFlow();
     const totalIncDeposit = flow.reduce((s, m) => s + m.incomeDeposit, 0);
     const totalIncCash = flow.reduce((s, m) => s + m.incomeCash, 0);
+    const totalIncCard = flow.reduce((s, m) => s + m.incomeCard, 0);
     const totalInc = flow.reduce((s, m) => s + m.income, 0);
     const totalExp = flow.reduce((s, m) => s + m.expenses, 0);
     const totalNet = totalInc - totalExp;
@@ -36,6 +37,7 @@ export function exportFullExcel() {
       'Month (KR)': m.ko,
       'Income(입금) (£)': Number(m.incomeDeposit.toFixed(2)),
       'Income(현금) (£)': Number(m.incomeCash.toFixed(2)),
+      'Income(카드) (£)': Number(m.incomeCard.toFixed(2)),
       'Total Income (£)': Number(m.income.toFixed(2)),
       'Expenses (£)': Number(m.expenses.toFixed(2)),
       'Monthly Net (£)': Number(m.net.toFixed(2)),
@@ -48,6 +50,7 @@ export function exportFullExcel() {
       'Month (KR)': '연간 합계',
       'Income(입금) (£)': Number(totalIncDeposit.toFixed(2)),
       'Income(현금) (£)': Number(totalIncCash.toFixed(2)),
+      'Income(카드) (£)': Number(totalIncCard.toFixed(2)),
       'Total Income (£)': Number(totalInc.toFixed(2)),
       'Expenses (£)': Number(totalExp.toFixed(2)),
       'Monthly Net (£)': Number(totalNet.toFixed(2)),
@@ -57,7 +60,7 @@ export function exportFullExcel() {
     const wsSummary = XLSX.utils.json_to_sheet(summaryRows);
     wsSummary['!cols'] = [
       { wch: 8 }, { wch: 10 }, { wch: 14 }, { wch: 12 },
-      { wch: 18 }, { wch: 18 }, { wch: 17 }, { wch: 15 }, { wch: 16 }, { wch: 24 },
+      { wch: 18 }, { wch: 18 }, { wch: 18 }, { wch: 17 }, { wch: 15 }, { wch: 16 }, { wch: 24 },
     ];
     XLSX.utils.book_append_sheet(wb, wsSummary, 'Summary_Monthly');
     sheetsAdded++;

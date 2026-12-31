@@ -191,7 +191,7 @@ export function renderIncomeView(container) {
 function renderBatchDetailSheet(container, batch, { typeMap, donorMap, canWrite }) {
   const items = getItemsForBatch(batch.id);
   const mObj = MONTHS[(batch.entry_month || 1) - 1];
-  const { deposit: batchDeposit, cash: batchCash, total } = getBatchMethodBreakdown(batch);
+  const { deposit: batchDeposit, cash: batchCash, card: batchCard, total } = getBatchMethodBreakdown(batch);
 
   const activeOfferingTypes = state.offeringTypes.filter(o => o.is_active);
   const activeDonors = state.donors.filter(d => d.is_active);
@@ -301,6 +301,7 @@ function renderBatchDetailSheet(container, batch, { typeMap, donorMap, canWrite 
               <strong class="text-emerald" style="font-size:1.05rem;">${formatGBP(total)}</strong>
               <span class="badge badge-ok" style="margin-left:6px;">입금 ${formatGBP(batchDeposit)}</span>
               <span class="badge badge-teal" style="margin-left:4px;">현금 ${formatGBP(batchCash)}</span>
+              <span class="badge badge-indigo" style="margin-left:4px;">카드 ${formatGBP(batchCard)}</span>
               <span class="text-muted" style="margin-left:6px;">(${items.length}건 자동 합계)</span>
             </span>
           </div>
@@ -655,10 +656,11 @@ function openQuickAddOfferingTypeModal() {
         <input id="qot-name" type="text" required placeholder="예: 건축헌금(입금), 부활절헌금(현금)" autofocus />
       </div>
       <div class="field">
-        <label for="qot-method">입금 / 현금 구분</label>
+        <label for="qot-method">입금 / 현금 / 카드 구분</label>
         <select id="qot-method">
           <option value="deposit">입금 (Income 입금에 집계)</option>
           <option value="cash">현금 (Income 현금에 집계)</option>
+          <option value="card">카드 (Income 카드에 집계)</option>
         </select>
       </div>
       <div class="field">

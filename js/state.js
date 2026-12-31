@@ -330,12 +330,15 @@ export function getBatchEffectiveTotal(batch) {
   return Number(batch.total_amount ?? batch.manual_amount ?? 0);
 }
 
-export function isCashOfferingType(ot) {
-  if (!ot) return false;
-  if (ot.payment_method === 'cash') return true;
-  if (ot.payment_method === 'deposit') return false;
+export function getOfferingPaymentMethod(ot) {
+  if (!ot) return 'deposit';
+  if (ot.payment_method === 'card' || ot.payment_method === 'cash' || ot.payment_method === 'deposit') {
+    return ot.payment_method;
+  }
   const n = (ot.name || '').toLowerCase();
-  return n.includes('현금') || n.includes('cash');
+  if (n.includes('카드') || n.includes('card')) return 'card';
+  if (n.includes('현금') || n.includes('cash')) return 'cash';
+  return 'deposit';
 }
 
 export function getBatchMethodBreakdown(batch) {
@@ -343,24 +346,29 @@ export function getBatchMethodBreakdown(batch) {
   const typeMap = new Map(state.offeringTypes.map(t => [t.id, t]));
   let deposit = 0;
   let cash = 0;
+  let card = 0;
 
   if (items.length > 0) {
     for (const item of items) {
       const amt = Number(item.amount || 0);
       const ot = typeMap.get(item.offering_type_id);
-      if (isCashOfferingType(ot)) cash += amt;
+      const method = getOfferingPaymentMethod(ot);
+      if (method === 'card') card += amt;
+      else if (method === 'cash') cash += amt;
       else deposit += amt;
     }
   } else {
     const amt = Number(batch.total_amount ?? batch.manual_amount ?? 0);
     const titleLow = (batch.title || '').toLowerCase();
-    if (titleLow.includes('현금') || titleLow.includes('cash')) cash += amt;
+    if (titleLow.includes('카드') || titleLow.includes('card')) card += amt;
+    else if (titleLow.includes('현금') || titleLow.includes('cash')) cash += amt;
     else deposit += amt;
   }
 
   deposit = round2(deposit);
   cash = round2(cash);
-  return { deposit, cash, total: round2(deposit + cash) };
+  card = round2(card);
+  return { deposit, cash, card, total: round2(deposit + cash + card) };
 }
 
 export function getMonthlyFinanceFlow() {
@@ -369,27 +377,30 @@ export function getMonthlyFinanceFlow() {
     const byMonth = new Map((state.dashboardSummary.monthly || []).map(r => [Number(r.month), r]));
     let runningNet = 0;
     return MONTHS.map(m => {
-      const row = byMonth.get(m.num) || { income: 0, income_deposit: 0, income_cash: 0, expenses: 0 };
+      const row = byMonth.get(m.num) || { income: 0, income_deposit: 0, income_cash: 0, income_card: 0, expenses: 0 };
       const incomeDeposit = round2(row.income_deposit ?? row.income ?? 0);
       const incomeCash = round2(row.income_cash ?? 0);
-      const income = round2(row.income ?? (incomeDeposit + incomeCash));
+      const incomeCard = round2(row.income_card ?? 0);
+      const income = round2(row.income ?? (incomeDeposit + incomeCash + incomeCard));
       const expenses = round2(row.expenses || 0);
       const net = round2(income - expenses);
       runningNet = round2(runningNet + net);
-      return { ...m, income, incomeDeposit, incomeCash, expenses, net, cumulativeNet: runningNet };
+      return { ...m, income, incomeDeposit, incomeCash, incomeCard, expenses, net, cumulativeNet: runningNet };
     });
   }
 
   const monthlyDeposit = Array(12).fill(0);
   const monthlyCash = Array(12).fill(0);
+  const monthlyCard = Array(12).fill(0);
   const monthlyExpenses = Array(12).fill(0);
 
   for (const b of state.incomeBatches) {
     const m = (b.entry_month || Number((b.entry_date || '').split('-')[1])) - 1;
     if (m >= 0 && m < 12) {
-      const { deposit, cash } = getBatchMethodBreakdown(b);
+      const { deposit, cash, card } = getBatchMethodBreakdown(b);
       monthlyDeposit[m] += deposit;
       monthlyCash[m] += cash;
+      monthlyCard[m] += card;
     }
   }
 
@@ -404,11 +415,12 @@ export function getMonthlyFinanceFlow() {
   return MONTHS.map((m, idx) => {
     const incomeDeposit = round2(monthlyDeposit[idx]);
     const incomeCash = round2(monthlyCash[idx]);
-    const income = round2(incomeDeposit + incomeCash);
+    const incomeCard = round2(monthlyCard[idx]);
+    const income = round2(incomeDeposit + incomeCash + incomeCard);
     const expenses = round2(monthlyExpenses[idx]);
     const net = round2(income - expenses);
     runningNet = round2(runningNet + net);
-    return { ...m, income, incomeDeposit, incomeCash, expenses, net, cumulativeNet: runningNet };
+    return { ...m, income, incomeDeposit, incomeCash, incomeCard, expenses, net, cumulativeNet: runningNet };
   });
 }
 
@@ -416,7 +428,8 @@ export function getTotals() {
   const flow = getMonthlyFinanceFlow();
   const totalIncomeDeposit = round2(flow.reduce((s, m) => s + m.incomeDeposit, 0));
   const totalIncomeCash = round2(flow.reduce((s, m) => s + m.incomeCash, 0));
-  const totalIncome = round2(totalIncomeDeposit + totalIncomeCash);
+  const totalIncomeCard = round2(flow.reduce((s, m) => s + m.incomeCard, 0));
+  const totalIncome = round2(totalIncomeDeposit + totalIncomeCash + totalIncomeCard);
   const totalExpenses = round2(flow.reduce((s, m) => s + m.expenses, 0));
   const netSaving = round2(totalIncome - totalExpenses);
   const incomeBatchCount = canReadTab('income')
@@ -429,6 +442,7 @@ export function getTotals() {
     totalIncome,
     totalIncomeDeposit,
     totalIncomeCash,
+    totalIncomeCard,
     totalExpenses,
     netSaving,
     incomeBatchCount,
@@ -777,8 +791,13 @@ export async function deleteExpenseCategory(id) {
 
 export async function createOfferingType({ name, color, payment_method }) {
   const trimmed = name.trim();
+  const low = trimmed.toLowerCase();
   const inferred = payment_method
-    || ((trimmed.toLowerCase().includes('현금') || trimmed.toLowerCase().includes('cash')) ? 'cash' : 'deposit');
+    || ((low.includes('카드') || low.includes('card'))
+      ? 'card'
+      : (low.includes('현금') || low.includes('cash'))
+        ? 'cash'
+        : 'deposit');
   const { data, error } = await supabase
     .from('offering_types')
     .insert({ name: trimmed, color: color || '#e11d48', payment_method: inferred })

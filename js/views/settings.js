@@ -322,6 +322,7 @@ export function renderSettingsView(container) {
                 <select id="set-ot-method" style="width:92px;">
                   <option value="deposit">입금</option>
                   <option value="cash">현금</option>
+                  <option value="card">카드</option>
                 </select>
                 <button type="submit" class="btn btn-primary btn-sm">추가</button>
               </div>

@@ -1643,3 +1643,15 @@ button, input, select, textarea {
   font-size: 0.88rem;
   color: var(--text);
 }
+
+/* Income(카드) Styling & Balanced 3x2 KPI Grid */
+.text-indigo { color: #4f46e5; }
+.badge-indigo { background: #eef2ff; color: #3730a3; }
+.kpi-grid-6 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+@media (max-width: 640px) {
+  .kpi-grid-6 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
