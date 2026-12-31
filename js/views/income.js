@@ -200,6 +200,88 @@ function renderBatchDetailSheet(container, batch, { tagMap, typeMap, donorMap, c
 
   const activeOfferingTypes = state.offeringTypes.filter(o => o.is_active);
   const activeDonors = state.donors.filter(d => d.is_active);
+  const sortMode = state.incomeItemSort || 'type_grouped';
+
+  const getTypeSortOrder = (otId) => {
+    const ot = typeMap.get(otId);
+    return ot ? (Number(ot.sort_order) || 999) : 9999;
+  };
+  const getTypeName = (otId) => typeMap.get(otId)?.name || '기타 헌금';
+
+  const renderItemRow = (it, displayIdx) => {
+    const ot = typeMap.get(it.offering_type_id);
+    const dn = donorMap.get(it.donor_id);
+    return `
+      <tr>
+        <td class="text-muted">${displayIdx}</td>
+        <td>${ot ? renderPill(ot.name, ot.color) : '<span class="text-muted">-</span>'}</td>
+        <td><span class="donor-chip">${escapeHtml(dn ? dn.name : '-')}</span></td>
+        <td class="text-right"><strong>${formatGBP(it.amount)}</strong></td>
+        <td class="text-muted">${escapeHtml(it.memo || '')}</td>
+        ${canWrite ? `
+          <td class="text-right nowrap">
+            <button class="btn-icon-sm" data-edit-item="${it.id}">수정</button>
+            <button class="btn-icon-sm text-rose" data-del-item="${it.id}">삭제</button>
+          </td>
+        ` : ''}
+      </tr>
+    `;
+  };
+
+  let tbodyHtml = '';
+  if (items.length === 0) {
+    tbodyHtml = `
+      <tr>
+        <td colspan="${canWrite ? 6 : 5}" class="empty-table-cell">
+          ${canWrite ? '위 입력줄에서 헌금 종류 · 헌금 드린 사람 · 금액을 입력해 첫 항목을 추가해 보세요!' : '등록된 세부 헌금 내역이 없습니다.'}
+        </td>
+      </tr>
+    `;
+  } else if (sortMode === 'type_grouped') {
+    // Group and sort items by offering type sort_order, then donor/id
+    const groupedMap = new Map();
+    const sorted = [...items].sort((a, b) => {
+      const ordDiff = getTypeSortOrder(a.offering_type_id) - getTypeSortOrder(b.offering_type_id);
+      if (ordDiff !== 0) return ordDiff;
+      const nameDiff = getTypeName(a.offering_type_id).localeCompare(getTypeName(b.offering_type_id), 'ko');
+      if (nameDiff !== 0) return nameDiff;
+      return a.id - b.id;
+    });
+
+    for (const it of sorted) {
+      const key = it.offering_type_id || 0;
+      if (!groupedMap.has(key)) groupedMap.set(key, []);
+      groupedMap.get(key).push(it);
+    }
+
+    let runningIndex = 1;
+    const parts = [];
+    for (const [otId, groupItems] of groupedMap.entries()) {
+      const ot = typeMap.get(otId);
+      const groupSum = groupItems.reduce((s, x) => s + Number(x.amount || 0), 0);
+      parts.push(`
+        <tr class="group-header-row">
+          <td colspan="3">
+            <div class="group-header-left">
+              ${ot ? renderPill(ot.name, ot.color) : '<span class="tag-pill">미분류</span>'}
+              <span class="group-count">${groupItems.length}건</span>
+            </div>
+          </td>
+          <td class="text-right"><strong class="group-subtotal">${formatGBP(groupSum)}</strong></td>
+          <td colspan="${canWrite ? 2 : 1}"></td>
+        </tr>
+      `);
+      for (const it of groupItems) {
+        parts.push(renderItemRow(it, runningIndex++));
+      }
+    }
+    tbodyHtml = parts.join('');
+  } else {
+    const sorted = sortMode === 'amount_desc'
+      ? [...items].sort((a, b) => Number(b.amount || 0) - Number(a.amount || 0) || a.id - b.id)
+      : [...items];
+    tbodyHtml = sorted.map((it, idx) => renderItemRow(it, idx + 1)).join('');
+  }
 
   container.innerHTML = `
     <div class="page-stack">
@@ -260,7 +342,14 @@ function renderBatchDetailSheet(container, batch, { tagMap, typeMap, donorMap, c
             <span class="card-icon">📋</span>
             <h2>헌금 세부 내역</h2>
           </div>
-          <div class="sum-chip">SUM <strong>${formatGBP(total)}</strong></div>
+          <div class="sheet-header-right">
+            <div class="filter-pills" role="group" aria-label="정렬 기준">
+              <button type="button" class="pill-tab ${sortMode === 'type_grouped' ? 'active' : ''}" data-item-sort="type_grouped">종류별 모아보기</button>
+              <button type="button" class="pill-tab ${sortMode === 'entered' ? 'active' : ''}" data-item-sort="entered">입력순</button>
+              <button type="button" class="pill-tab ${sortMode === 'amount_desc' ? 'active' : ''}" data-item-sort="amount_desc">금액순</button>
+            </div>
+            <div class="sum-chip">SUM <strong>${formatGBP(total)}</strong></div>
+          </div>
         </div>
 
         <!-- Inline Quick-Add Form (Fast Entry on Desktop & iPhone 16) -->
@@ -300,35 +389,11 @@ function renderBatchDetailSheet(container, batch, { tagMap, typeMap, donorMap, c
                 <th>헌금 드린 사람</th>
                 <th class="text-right">금액</th>
                 <th>메모</th>
-                ${canWrite ? '<th class="text-right" style="width:90px;">관리</th>' : ''}
+                ${canWrite ? '<th class="text-right" style="width:118px;">관리</th>' : ''}
               </tr>
             </thead>
             <tbody>
-              ${items.length === 0 ? `
-                <tr>
-                  <td colspan="${canWrite ? 6 : 5}" class="empty-table-cell">
-                    ${canWrite ? '위 입력줄에서 헌금 종류 · 헌금 드린 사람 · 금액을 입력해 첫 항목을 추가해 보세요!' : '등록된 세부 헌금 내역이 없습니다.'}
-                  </td>
-                </tr>
-              ` : items.map((it, idx) => {
-                const ot = typeMap.get(it.offering_type_id);
-                const dn = donorMap.get(it.donor_id);
-                return `
-                  <tr>
-                    <td class="text-muted">${idx + 1}</td>
-                    <td>${ot ? renderPill(ot.name, ot.color) : '<span class="text-muted">-</span>'}</td>
-                    <td><span class="donor-chip">${escapeHtml(dn ? dn.name : '-')}</span></td>
-                    <td class="text-right"><strong>${formatGBP(it.amount)}</strong></td>
-                    <td class="text-muted">${escapeHtml(it.memo || '')}</td>
-                    ${canWrite ? `
-                      <td class="text-right">
-                        <button class="btn-icon-sm" data-edit-item="${it.id}">수정</button>
-                        <button class="btn-icon-sm text-rose" data-del-item="${it.id}">삭제</button>
-                      </td>
-                    ` : ''}
-                  </tr>
-                `;
-              }).join('')}
+              ${tbodyHtml}
             </tbody>
             <tfoot>
               <tr class="table-sum-row">
@@ -351,6 +416,13 @@ function renderBatchDetailSheet(container, batch, { tagMap, typeMap, donorMap, c
   document.getElementById('btn-edit-batch-meta')?.addEventListener('click', () => openNewBatchModal(batch));
   document.getElementById('btn-quick-add-donor')?.addEventListener('click', () => openQuickAddDonorModal());
   document.getElementById('btn-quick-add-type')?.addEventListener('click', () => openQuickAddOfferingTypeModal());
+
+  container.querySelectorAll('[data-item-sort]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.incomeItemSort = btn.dataset.itemSort;
+      notifyState();
+    });
+  });
 
   // Inline Quick Add Item
   const form = document.getElementById('quick-add-item-form');

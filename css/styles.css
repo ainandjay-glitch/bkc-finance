@@ -1615,3 +1615,31 @@ button, input, select, textarea {
     grid-column: span 2;
   }
 }
+
+/* Offering Sheet Grouping & Sort Controls */
+.sheet-header-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.group-header-row td {
+  background: #f8fafc !important;
+  border-top: 2px solid #e2e8f0;
+  border-bottom: 1px solid #e2e8f0;
+  padding: 8px 14px !important;
+}
+.group-header-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.group-count {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+.group-subtotal {
+  font-size: 0.88rem;
+  color: var(--text);
+}

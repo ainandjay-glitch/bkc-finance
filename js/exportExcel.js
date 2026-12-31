@@ -139,7 +139,13 @@ export function exportFullExcel() {
       const monthNum = b.entry_month || Number((b.entry_date || '').split('-')[1]) || 1;
 
       if (items.length > 0) {
-        for (const item of items) {
+        const sortedItems = [...items].sort((a, b) => {
+          const ordA = Number(typeMap.get(a.offering_type_id)?.sort_order ?? 999);
+          const ordB = Number(typeMap.get(b.offering_type_id)?.sort_order ?? 999);
+          if (ordA !== ordB) return ordA - ordB;
+          return a.id - b.id;
+        });
+        for (const item of sortedItems) {
           const ot = typeMap.get(item.offering_type_id);
           const donor = donorMap.get(item.donor_id);
           detailRows.push({

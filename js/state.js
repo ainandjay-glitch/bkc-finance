@@ -81,6 +81,7 @@ export const state = {
   incomeQuarter: 'all',
   incomeSearch: '',
   selectedBatchId: null,
+  incomeItemSort: 'type_grouped', // 'type_grouped' | 'entered' | 'amount_desc'
   expenseQuarter: 'all',
   expenseCategoryFilter: 'all',
   expenseSearch: '',
