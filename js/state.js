@@ -80,6 +80,7 @@ export const state = {
   dashboardQuarter: 'all',
   incomeQuarter: 'all',
   incomeSearch: '',
+  incomeBatchSort: 'date_asc', // 'date_asc' | 'date_desc'
   selectedBatchId: null,
   incomeItemSort: 'type_grouped', // 'type_grouped' | 'entered' | 'amount_desc'
   expenseQuarter: 'all',

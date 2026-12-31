@@ -34,25 +34,35 @@ export function renderIncomeView(container) {
   const typeMap = new Map(state.offeringTypes.map(t => [t.id, t]));
   const donorMap = new Map(state.donors.map(d => [d.id, d]));
 
-  const filteredBatches = state.incomeBatches.filter(b => {
-    const mNum = b.entry_month || Number((b.entry_date || '').split('-')[1]) || 1;
-    if (state.incomeQuarter !== 'all' && getQuarter(mNum) !== Number(state.incomeQuarter)) {
-      return false;
-    }
-    if (state.incomeSearch.trim()) {
-      const q = state.incomeSearch.trim().toLowerCase();
-      const items = getItemsForBatch(b.id);
-      const matchBatch = (b.title || '').toLowerCase().includes(q)
-        || (b.notes || '').toLowerCase().includes(q);
-      const matchItem = items.some(it => {
-        const dn = (donorMap.get(it.donor_id)?.name || '').toLowerCase();
-        const ot = (typeMap.get(it.offering_type_id)?.name || '').toLowerCase();
-        return dn.includes(q) || ot.includes(q);
-      });
-      if (!matchBatch && !matchItem) return false;
-    }
-    return true;
-  });
+  const filteredBatches = state.incomeBatches
+    .filter(b => {
+      const mNum = b.entry_month || Number((b.entry_date || '').split('-')[1]) || 1;
+      if (state.incomeQuarter !== 'all' && getQuarter(mNum) !== Number(state.incomeQuarter)) {
+        return false;
+      }
+      if (state.incomeSearch.trim()) {
+        const q = state.incomeSearch.trim().toLowerCase();
+        const items = getItemsForBatch(b.id);
+        const matchBatch = (b.title || '').toLowerCase().includes(q)
+          || (b.notes || '').toLowerCase().includes(q);
+        const matchItem = items.some(it => {
+          const dn = (donorMap.get(it.donor_id)?.name || '').toLowerCase();
+          const ot = (typeMap.get(it.offering_type_id)?.name || '').toLowerCase();
+          return dn.includes(q) || ot.includes(q);
+        });
+        if (!matchBatch && !matchItem) return false;
+      }
+      return true;
+    })
+    .sort((a, b) => {
+      const da = a.entry_date || '';
+      const db = b.entry_date || '';
+      const cmp = da.localeCompare(db);
+      if (state.incomeBatchSort === 'date_desc') {
+        return cmp !== 0 ? -cmp : b.id - a.id;
+      }
+      return cmp !== 0 ? cmp : a.id - b.id;
+    });
 
   const selectedBatch = state.selectedBatchId
     ? state.incomeBatches.find(b => b.id === state.selectedBatchId)
@@ -77,6 +87,10 @@ export function renderIncomeView(container) {
             `).join('')}
           </div>
           <input type="search" id="income-search" class="search-input" placeholder="헌금명 또는 헌금자 검색..." value="${escapeHtml(state.incomeSearch)}" />
+          <div class="filter-pills" role="group" aria-label="날짜 정렬">
+            <button type="button" class="pill-tab ${state.incomeBatchSort === 'date_asc' ? 'active' : ''}" data-batch-sort="date_asc">날짜순 ↑</button>
+            <button type="button" class="pill-tab ${state.incomeBatchSort === 'date_desc' ? 'active' : ''}" data-batch-sort="date_desc">최신순 ↓</button>
+          </div>
         </div>
         <div class="toolbar-right">
           ${!canWrite ? '<span class="badge badge-neutral">👁️ 읽기 전용</span>' : ''}
@@ -99,7 +113,11 @@ export function renderIncomeView(container) {
               <thead>
                 <tr>
                   <th>Title (항목명)</th>
-                  <th>Date</th>
+                  <th>
+                    <button type="button" class="th-sort-btn" id="btn-toggle-date-sort" title="날짜 정렬 전환">
+                      Date ${state.incomeBatchSort === 'date_asc' ? '↑' : '↓'}
+                    </button>
+                  </th>
                   <th>Month</th>
                   <th class="text-right">건수</th>
                   <th class="text-right">Amount (SUM)</th>
@@ -148,6 +166,18 @@ export function renderIncomeView(container) {
       state.incomeQuarter = btn.dataset.incQ === 'all' ? 'all' : Number(btn.dataset.incQ);
       notifyState();
     });
+  });
+
+  container.querySelectorAll('[data-batch-sort]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.incomeBatchSort = btn.dataset.batchSort;
+      notifyState();
+    });
+  });
+
+  document.getElementById('btn-toggle-date-sort')?.addEventListener('click', () => {
+    state.incomeBatchSort = state.incomeBatchSort === 'date_asc' ? 'date_desc' : 'date_asc';
+    notifyState();
   });
 
   const searchInput = document.getElementById('income-search');
