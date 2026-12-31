@@ -335,28 +335,66 @@ export function getBatchEffectiveTotal(batch) {
   return Number(batch.total_amount ?? batch.manual_amount ?? 0);
 }
 
+export function isCashOfferingType(ot) {
+  if (!ot) return false;
+  if (ot.payment_method === 'cash') return true;
+  if (ot.payment_method === 'deposit') return false;
+  const n = (ot.name || '').toLowerCase();
+  return n.includes('현금') || n.includes('cash');
+}
+
+export function getBatchMethodBreakdown(batch) {
+  const items = getItemsForBatch(batch.id);
+  const typeMap = new Map(state.offeringTypes.map(t => [t.id, t]));
+  let deposit = 0;
+  let cash = 0;
+
+  if (items.length > 0) {
+    for (const item of items) {
+      const amt = Number(item.amount || 0);
+      const ot = typeMap.get(item.offering_type_id);
+      if (isCashOfferingType(ot)) cash += amt;
+      else deposit += amt;
+    }
+  } else {
+    const amt = Number(batch.total_amount ?? batch.manual_amount ?? 0);
+    const titleLow = (batch.title || '').toLowerCase();
+    if (titleLow.includes('현금') || titleLow.includes('cash')) cash += amt;
+    else deposit += amt;
+  }
+
+  deposit = round2(deposit);
+  cash = round2(cash);
+  return { deposit, cash, total: round2(deposit + cash) };
+}
+
 export function getMonthlyFinanceFlow() {
   // Prefer RPC summary if dashboard is accessible and either raw income or raw expenses is not loaded
   if (state.dashboardSummary && (!canReadTab('income') || !canReadTab('expenses'))) {
     const byMonth = new Map((state.dashboardSummary.monthly || []).map(r => [Number(r.month), r]));
     let runningNet = 0;
     return MONTHS.map(m => {
-      const row = byMonth.get(m.num) || { income: 0, expenses: 0 };
-      const income = round2(row.income || 0);
+      const row = byMonth.get(m.num) || { income: 0, income_deposit: 0, income_cash: 0, expenses: 0 };
+      const incomeDeposit = round2(row.income_deposit ?? row.income ?? 0);
+      const incomeCash = round2(row.income_cash ?? 0);
+      const income = round2(row.income ?? (incomeDeposit + incomeCash));
       const expenses = round2(row.expenses || 0);
       const net = round2(income - expenses);
       runningNet = round2(runningNet + net);
-      return { ...m, income, expenses, net, cumulativeNet: runningNet };
+      return { ...m, income, incomeDeposit, incomeCash, expenses, net, cumulativeNet: runningNet };
     });
   }
 
-  const monthlyIncome = Array(12).fill(0);
+  const monthlyDeposit = Array(12).fill(0);
+  const monthlyCash = Array(12).fill(0);
   const monthlyExpenses = Array(12).fill(0);
 
   for (const b of state.incomeBatches) {
     const m = (b.entry_month || Number((b.entry_date || '').split('-')[1])) - 1;
     if (m >= 0 && m < 12) {
-      monthlyIncome[m] += getBatchEffectiveTotal(b);
+      const { deposit, cash } = getBatchMethodBreakdown(b);
+      monthlyDeposit[m] += deposit;
+      monthlyCash[m] += cash;
     }
   }
 
@@ -369,17 +407,21 @@ export function getMonthlyFinanceFlow() {
 
   let runningNet = 0;
   return MONTHS.map((m, idx) => {
-    const income = round2(monthlyIncome[idx]);
+    const incomeDeposit = round2(monthlyDeposit[idx]);
+    const incomeCash = round2(monthlyCash[idx]);
+    const income = round2(incomeDeposit + incomeCash);
     const expenses = round2(monthlyExpenses[idx]);
     const net = round2(income - expenses);
     runningNet = round2(runningNet + net);
-    return { ...m, income, expenses, net, cumulativeNet: runningNet };
+    return { ...m, income, incomeDeposit, incomeCash, expenses, net, cumulativeNet: runningNet };
   });
 }
 
 export function getTotals() {
   const flow = getMonthlyFinanceFlow();
-  const totalIncome = round2(flow.reduce((s, m) => s + m.income, 0));
+  const totalIncomeDeposit = round2(flow.reduce((s, m) => s + m.incomeDeposit, 0));
+  const totalIncomeCash = round2(flow.reduce((s, m) => s + m.incomeCash, 0));
+  const totalIncome = round2(totalIncomeDeposit + totalIncomeCash);
   const totalExpenses = round2(flow.reduce((s, m) => s + m.expenses, 0));
   const netSaving = round2(totalIncome - totalExpenses);
   const incomeBatchCount = canReadTab('income')
@@ -388,7 +430,15 @@ export function getTotals() {
   const expenseCount = canReadTab('expenses')
     ? state.expenses.length
     : Number(state.dashboardSummary?.expense_count || 0);
-  return { totalIncome, totalExpenses, netSaving, incomeBatchCount, expenseCount };
+  return {
+    totalIncome,
+    totalIncomeDeposit,
+    totalIncomeCash,
+    totalExpenses,
+    netSaving,
+    incomeBatchCount,
+    expenseCount,
+  };
 }
 
 export function getCategorySpendingMap() {
@@ -732,10 +782,13 @@ export async function deleteExpenseCategory(id) {
   await loadAllData();
 }
 
-export async function createOfferingType({ name, color }) {
+export async function createOfferingType({ name, color, payment_method }) {
+  const trimmed = name.trim();
+  const inferred = payment_method
+    || ((trimmed.toLowerCase().includes('현금') || trimmed.toLowerCase().includes('cash')) ? 'cash' : 'deposit');
   const { data, error } = await supabase
     .from('offering_types')
-    .insert({ name: name.trim(), color: color || '#e11d48' })
+    .insert({ name: trimmed, color: color || '#e11d48', payment_method: inferred })
     .select()
     .single();
   if (error) throw error;

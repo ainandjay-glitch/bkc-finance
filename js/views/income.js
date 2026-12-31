@@ -4,6 +4,7 @@ import {
   notifyState,
   getItemsForBatch,
   getBatchEffectiveTotal,
+  getBatchMethodBreakdown,
   createIncomeBatch,
   updateIncomeBatch,
   deleteIncomeBatch,
@@ -195,7 +196,7 @@ function renderBatchDetailSheet(container, batch, { tagMap, typeMap, donorMap, c
   const items = getItemsForBatch(batch.id);
   const tag = tagMap.get(batch.tag_id);
   const mObj = MONTHS[(batch.entry_month || 1) - 1];
-  const total = getBatchEffectiveTotal(batch);
+  const { deposit: batchDeposit, cash: batchCash, total } = getBatchMethodBreakdown(batch);
 
   const activeOfferingTypes = state.offeringTypes.filter(o => o.is_active);
   const activeDonors = state.donors.filter(d => d.is_active);
@@ -223,7 +224,12 @@ function renderBatchDetailSheet(container, batch, { tagMap, typeMap, donorMap, c
           </div>
           <div class="prop-row">
             <span class="prop-label">Amount</span>
-            <span class="prop-val"><strong class="text-emerald" style="font-size:1.05rem;">${formatGBP(total)}</strong> <span class="text-muted">(${items.length}건 자동 합계 · 메인 월별 수입에 자동 반영)</span></span>
+            <span class="prop-val">
+              <strong class="text-emerald" style="font-size:1.05rem;">${formatGBP(total)}</strong>
+              <span class="badge badge-ok" style="margin-left:6px;">입금 ${formatGBP(batchDeposit)}</span>
+              <span class="badge badge-teal" style="margin-left:4px;">현금 ${formatGBP(batchCash)}</span>
+              <span class="text-muted" style="margin-left:6px;">(${items.length}건 자동 합계)</span>
+            </span>
           </div>
           <div class="prop-row">
             <span class="prop-label">Date</span>
@@ -593,7 +599,14 @@ function openQuickAddOfferingTypeModal() {
     <form id="quick-otype-form" class="form-stack">
       <div class="field">
         <label for="qot-name">헌금 종류명</label>
-        <input id="qot-name" type="text" required placeholder="예: 건축헌금, 부활절헌금" autofocus />
+        <input id="qot-name" type="text" required placeholder="예: 건축헌금(입금), 부활절헌금(현금)" autofocus />
+      </div>
+      <div class="field">
+        <label for="qot-method">입금 / 현금 구분</label>
+        <select id="qot-method">
+          <option value="deposit">입금 (Income 입금에 집계)</option>
+          <option value="cash">현금 (Income 현금에 집계)</option>
+        </select>
       </div>
       <div class="field">
         <label>태그 색상</label>
@@ -616,9 +629,10 @@ function openQuickAddOfferingTypeModal() {
   document.getElementById('quick-otype-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const name = document.getElementById('qot-name').value.trim();
+    const payment_method = document.getElementById('qot-method')?.value || 'deposit';
     const color = document.querySelector('input[name="qot-color"]:checked')?.value || '#e11d48';
     try {
-      await createOfferingType({ name, color });
+      await createOfferingType({ name, color, payment_method });
       showToast(`"${name}" 헌금 종류가 추가되었습니다.`, 'success');
       close();
     } catch (err) {

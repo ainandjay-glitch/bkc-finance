@@ -37,7 +37,15 @@ export function renderDashboardView(container) {
 
   const year = state.selectedYear;
   const flow = getMonthlyFinanceFlow();
-  const { totalIncome, totalExpenses, netSaving, incomeBatchCount, expenseCount } = getTotals();
+  const {
+    totalIncome,
+    totalIncomeDeposit,
+    totalIncomeCash,
+    totalExpenses,
+    netSaving,
+    incomeBatchCount,
+    expenseCount,
+  } = getTotals();
   const budget = getBudgetSummary();
   const incomeBreak = getIncomeBreakdown();
   const expenseBreak = getExpenseBreakdown();
@@ -79,24 +87,29 @@ export function renderDashboardView(container) {
         </div>
       ` : ''}
 
-      <!-- Clean KPI Summary Row -->
-      <section class="kpi-grid">
+      <!-- Clean KPI Summary Row: Income(입금), Income(현금), Expenses, Net Saving, Budget -->
+      <section class="kpi-grid kpi-grid-5">
         <div class="kpi-card">
-          <div class="kpi-label">Total Income (${year})</div>
-          <div class="kpi-value text-emerald">${formatGBP(totalIncome)}</div>
-          <div class="kpi-sub">${incomeBatchCount}건 수입 기록</div>
+          <div class="kpi-label">Income (입금)</div>
+          <div class="kpi-value text-emerald">${formatGBP(totalIncomeDeposit)}</div>
+          <div class="kpi-sub">총 수입 ${formatGBPShort(totalIncome)} 중 ${totalIncome > 0 ? `${((totalIncomeDeposit / totalIncome) * 100).toFixed(0)}%` : '0%'}</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-label">Total Expenses (${year})</div>
+          <div class="kpi-label">Income (현금)</div>
+          <div class="kpi-value text-teal">${formatGBP(totalIncomeCash)}</div>
+          <div class="kpi-sub">총 수입 ${formatGBPShort(totalIncome)} 중 ${totalIncome > 0 ? `${((totalIncomeCash / totalIncome) * 100).toFixed(0)}%` : '0%'}</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Expenses (${year})</div>
           <div class="kpi-value text-rose">${formatGBP(totalExpenses)}</div>
           <div class="kpi-sub">${expenseCount}건 지출 기록</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">Net Saving</div>
           <div class="kpi-value ${netSaving >= 0 ? 'text-slate' : 'text-rose'}">${formatGBP(netSaving, { showSign: true })}</div>
-          <div class="kpi-sub">수입 − 지출 순저축액</div>
+          <div class="kpi-sub">총 수입(${incomeBatchCount}건) − 지출</div>
         </div>
-        <div class="kpi-card ${budget.overallStatus === 'over' ? 'kpi-danger' : budget.overallStatus === 'warning' ? 'kpi-warn' : ''}">
+        <div class="kpi-card kpi-card-budget ${budget.overallStatus === 'over' ? 'kpi-danger' : budget.overallStatus === 'warning' ? 'kpi-warn' : ''}">
           <div class="kpi-label">Annual Budget Usage</div>
           ${budget.totalBudget > 0 ? `
             <div class="kpi-value">
@@ -268,12 +281,16 @@ export function renderDashboardView(container) {
                 <span class="month-ko">${m.ko}</span>
               </div>
               <div class="month-stat">
-                <span class="month-stat-label">Income:</span>
-                <span class="month-stat-val">${formatGBPShort(m.income)}</span>
+                <span class="month-stat-label">Income(입금):</span>
+                <span class="month-stat-val text-emerald">${formatGBPShort(m.incomeDeposit)}</span>
+              </div>
+              <div class="month-stat">
+                <span class="month-stat-label">Income(현금):</span>
+                <span class="month-stat-val text-teal">${formatGBPShort(m.incomeCash)}</span>
               </div>
               <div class="month-stat">
                 <span class="month-stat-label">Expenses:</span>
-                <span class="month-stat-val">${formatGBPShort(m.expenses)}</span>
+                <span class="month-stat-val text-rose">${formatGBPShort(m.expenses)}</span>
               </div>
               <div class="month-stat month-stat-net">
                 <span class="month-stat-label">Net:</span>
@@ -361,7 +378,9 @@ function renderCharts(flow, incomeBreak, expenseBreak) {
                 return [
                   ` 누적 Net Saving: ${formatGBP(m.cumulativeNet)}`,
                   ` 당월 Net: ${formatGBP(m.net, { showSign: true })}`,
-                  ` Income: ${formatGBP(m.income)} / Expenses: ${formatGBP(m.expenses)}`,
+                  ` Income(입금): ${formatGBP(m.incomeDeposit)}`,
+                  ` Income(현금): ${formatGBP(m.incomeCash)}`,
+                  ` Expenses: ${formatGBP(m.expenses)}`,
                 ];
               },
             },

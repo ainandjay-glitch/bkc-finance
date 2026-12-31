@@ -1595,3 +1595,23 @@ button, input, select, textarea {
     flex: none !important;
   }
 }
+
+/* Income(입금) / Income(현금) Split Styling */
+.text-teal { color: #0d9488; }
+.badge-teal { background: #f0fdfa; color: #0f766e; }
+.kpi-grid-5 {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+@media (max-width: 1120px) {
+  .kpi-grid-5 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 640px) {
+  .kpi-grid-5 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .kpi-grid-5 .kpi-card-budget {
+    grid-column: span 2;
+  }
+}

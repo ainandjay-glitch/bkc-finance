@@ -319,7 +319,11 @@ export function renderSettingsView(container) {
           ${canWriteSettings ? `
             <form id="add-offering-type-form" class="inline-form-stack">
               <div class="form-row-inline">
-                <input id="set-ot-name" type="text" required placeholder="헌금 종류 (예: 건축헌금)" style="flex:1;" />
+                <input id="set-ot-name" type="text" required placeholder="헌금 종류 (예: 건축헌금(입금))" style="flex:1;" />
+                <select id="set-ot-method" style="width:92px;">
+                  <option value="deposit">입금</option>
+                  <option value="cash">현금</option>
+                </select>
                 <button type="submit" class="btn btn-primary btn-sm">추가</button>
               </div>
               <div class="color-swatches compact-swatches">
@@ -630,9 +634,10 @@ export function renderSettingsView(container) {
   document.getElementById('add-offering-type-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const name = document.getElementById('set-ot-name').value.trim();
+    const payment_method = document.getElementById('set-ot-method')?.value || 'deposit';
     const color = document.querySelector('input[name="set-ot-color"]:checked')?.value || '#e11d48';
     try {
-      await createOfferingType({ name, color });
+      await createOfferingType({ name, color, payment_method });
       showToast(`"${name}" 헌금 종류가 추가되었습니다.`, 'success');
     } catch (err) {
       showToast(`추가 실패: ${err.message}`, 'error');
