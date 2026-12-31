@@ -1,5 +1,10 @@
 import {
   state,
+  PERMISSION_PRESETS,
+  isAdmin,
+  canWriteTab,
+  detectPresetKey,
+  getPermissionSummaryLabel,
   getBudgetSummary,
   upsertBudget,
   createExpenseCategory,
@@ -11,7 +16,9 @@ import {
   deleteDonor,
   createIncomeTag,
   inviteTeamMember,
+  updateTeamMemberPermissions,
   removeTeamMember,
+  updateWorkspaceSettings,
 } from '../state.js';
 import { exportFullExcel } from '../exportExcel.js';
 import {
@@ -26,11 +33,177 @@ import {
 export function renderSettingsView(container) {
   const year = state.selectedYear;
   const budgetSummary = getBudgetSummary();
-  const isAdmin = state.member?.role === 'admin';
+  const admin = isAdmin();
+  const canWriteSettings = canWriteTab('settings');
+  const openSignup = state.workspaceSettings?.allow_open_signup !== false;
 
   container.innerHTML = `
     <div class="page-stack">
-      <!-- 1. Annual Budgets Editor -->
+      ${!canWriteSettings ? `
+        <div class="alert-box alert-warning">
+          👁️ 현재 <strong>예산·설정 읽기 전용</strong> 권한입니다. 내용을 조회할 수 있으며, 수정은 쓰기 권한이 있는 담당자 또는 관리자가 진행할 수 있습니다.
+        </div>
+      ` : ''}
+
+      <!-- 1. Admin Team & Per-Tab Permission Manager (Prominent for Admins!) -->
+      ${admin ? `
+        <section class="card">
+          <div class="card-header">
+            <div class="card-title-group">
+              <span class="card-icon">🔐</span>
+              <h2>멤버 및 탭별 접근 권한 관리</h2>
+              <span class="card-hint">변경 즉시 해당 멤버 기기에 실시간 반영</span>
+            </div>
+          </div>
+
+          <!-- Open Signup Default Policy Toggle -->
+          <div class="policy-bar">
+            <div class="policy-text">
+              <div class="policy-title">신규 멤버 가입 기본 권한: <strong>대시보드만 읽기</strong></div>
+              <div class="policy-sub">
+                ${openSignup
+                  ? '허용됨 — 새 멤버가 회원가입하면 자동으로 [대시보드 읽기 전용]으로 등록되며, 아래에서 탭별 권한을 변경할 수 있습니다.'
+                  : '초대 전용 — 아래에서 관리자가 미리 이메일을 초대한 멤버만 로그인/접근할 수 있습니다.'}
+              </div>
+            </div>
+            <label class="switch-label">
+              <input type="checkbox" id="toggle-open-signup" ${openSignup ? 'checked' : ''} />
+              <span>신규 가입 자동 승인</span>
+            </label>
+          </div>
+
+          <!-- Invite New Member Form with Preset & Per-Tab Permissions -->
+          <form id="invite-member-form" class="invite-box">
+            <div class="invite-box-title">새 멤버 사전 초대 (기본: 대시보드만 읽기)</div>
+            <div class="invite-top-row">
+              <input id="invite-email" type="email" required placeholder="초대할 이메일 주소" style="flex:1.4;" />
+              <input id="invite-name" type="text" placeholder="이름 (표시명)" style="flex:0.8;" />
+              <select id="invite-preset" style="flex:1.1;">
+                ${Object.entries(PERMISSION_PRESETS).map(([k, p]) => `
+                  <option value="${k}" ${k === 'dashboard_only' ? 'selected' : ''}>${escapeHtml(p.label)}</option>
+                `).join('')}
+                <option value="custom">사용자 지정 (아래 탭별 선택)</option>
+              </select>
+              <button type="submit" class="btn btn-primary btn-sm">초대 추가</button>
+            </div>
+            <div class="perm-grid-4" id="invite-perm-grid">
+              <div class="perm-cell">
+                <label>📊 대시보드</label>
+                <select id="inv-perm-dashboard">
+                  <option value="none">접근 불가</option>
+                  <option value="read" selected>읽기</option>
+                </select>
+              </div>
+              <div class="perm-cell">
+                <label>💚 수입·헌금</label>
+                <select id="inv-perm-income">
+                  <option value="none" selected>접근 불가</option>
+                  <option value="read">읽기 전용</option>
+                  <option value="write">읽기·쓰기</option>
+                </select>
+              </div>
+              <div class="perm-cell">
+                <label>🧾 지출</label>
+                <select id="inv-perm-expenses">
+                  <option value="none" selected>접근 불가</option>
+                  <option value="read">읽기 전용</option>
+                  <option value="write">읽기·쓰기</option>
+                </select>
+              </div>
+              <div class="perm-cell">
+                <label>⚙️ 예산·설정</label>
+                <select id="inv-perm-settings">
+                  <option value="none" selected>접근 불가</option>
+                  <option value="read">읽기 전용</option>
+                  <option value="write">읽기·쓰기</option>
+                </select>
+              </div>
+            </div>
+          </form>
+
+          <!-- Registered Members & Live Permission Matrix -->
+          <div class="member-cards-list">
+            ${state.teamMembers.map(m => {
+              const isSelf = (m.email || '').toLowerCase() === (state.user?.email || '').toLowerCase();
+              const presetKey = detectPresetKey(m);
+              const isAdmRow = m.role === 'admin';
+              const summaryText = getPermissionSummaryLabel(m);
+              return `
+                <div class="member-perm-card" data-member-card="${m.id}">
+                  <div class="member-card-top">
+                    <div>
+                      <div class="member-name">
+                        ${escapeHtml(m.display_name || m.email.split('@')[0])}
+                        ${isSelf ? '<span class="badge badge-ok">나</span>' : ''}
+                        <span class="badge ${isAdmRow ? 'badge-ok' : 'badge-neutral'}">${isAdmRow ? 'Admin' : 'Member'}</span>
+                        ${m.user_id ? '<span class="badge badge-ok">연결됨</span>' : '<span class="badge badge-warn">가입 대기</span>'}
+                        <span class="badge badge-perm">${escapeHtml(summaryText)}</span>
+                      </div>
+                      <div class="member-email">${escapeHtml(m.email)}</div>
+                    </div>
+                    <div class="member-card-actions">
+                      ${!isSelf ? `
+                        <button type="button" class="btn btn-primary btn-sm" data-save-member="${m.id}">권한 저장</button>
+                        <button type="button" class="btn-icon-sm text-rose" data-del-member="${m.id}">제거</button>
+                      ` : '<span class="text-muted" style="font-size:0.78rem;">본인 관리자 계정</span>'}
+                    </div>
+                  </div>
+
+                  ${!isSelf ? `
+                    <div class="member-perm-controls">
+                      <div class="perm-preset-row">
+                        <label>빠른 프리셋</label>
+                        <select class="member-preset-select" data-preset-for="${m.id}">
+                          ${Object.entries(PERMISSION_PRESETS).map(([k, p]) => `
+                            <option value="${k}" ${presetKey === k ? 'selected' : ''}>${escapeHtml(p.label)}</option>
+                          `).join('')}
+                          <option value="custom" ${presetKey === 'custom' ? 'selected' : ''}>사용자 지정 (직접 선택)</option>
+                        </select>
+                      </div>
+
+                      <div class="perm-grid-4">
+                        <div class="perm-cell">
+                          <label>📊 대시보드</label>
+                          <select data-mperm="${m.id}" data-field="perm_dashboard" ${isAdmRow ? 'disabled' : ''}>
+                            <option value="none" ${m.perm_dashboard === 'none' ? 'selected' : ''}>접근 불가</option>
+                            <option value="read" ${m.perm_dashboard === 'read' ? 'selected' : ''}>읽기</option>
+                          </select>
+                        </div>
+                        <div class="perm-cell">
+                          <label>💚 수입·헌금</label>
+                          <select data-mperm="${m.id}" data-field="perm_income" ${isAdmRow ? 'disabled' : ''}>
+                            <option value="none" ${m.perm_income === 'none' ? 'selected' : ''}>접근 불가</option>
+                            <option value="read" ${m.perm_income === 'read' ? 'selected' : ''}>읽기 전용</option>
+                            <option value="write" ${m.perm_income === 'write' ? 'selected' : ''}>읽기·쓰기</option>
+                          </select>
+                        </div>
+                        <div class="perm-cell">
+                          <label>🧾 지출</label>
+                          <select data-mperm="${m.id}" data-field="perm_expenses" ${isAdmRow ? 'disabled' : ''}>
+                            <option value="none" ${m.perm_expenses === 'none' ? 'selected' : ''}>접근 불가</option>
+                            <option value="read" ${m.perm_expenses === 'read' ? 'selected' : ''}>읽기 전용</option>
+                            <option value="write" ${m.perm_expenses === 'write' ? 'selected' : ''}>읽기·쓰기</option>
+                          </select>
+                        </div>
+                        <div class="perm-cell">
+                          <label>⚙️ 예산·설정</label>
+                          <select data-mperm="${m.id}" data-field="perm_settings" ${isAdmRow ? 'disabled' : ''}>
+                            <option value="none" ${m.perm_settings === 'none' ? 'selected' : ''}>접근 불가</option>
+                            <option value="read" ${m.perm_settings === 'read' ? 'selected' : ''}>읽기 전용</option>
+                            <option value="write" ${m.perm_settings === 'write' ? 'selected' : ''}>읽기·쓰기</option>
+                          </select>
+                        </div>
+                      </div>
+                    </div>
+                  ` : ''}
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </section>
+      ` : ''}
+
+      <!-- 2. Annual Budgets Editor -->
       <section class="card">
         <div class="card-header">
           <div class="card-title-group">
@@ -38,7 +211,7 @@ export function renderSettingsView(container) {
             <h2>${year}년 항목별 예산 (Annual Budget)</h2>
             <span class="card-hint">예산 잔여 10% 이하(90% 이상 사용) 시 자동 경고 표시</span>
           </div>
-          <button id="btn-save-all-budgets" class="btn btn-primary btn-sm">예산 전체 저장</button>
+          ${canWriteSettings ? '<button id="btn-save-all-budgets" class="btn btn-primary btn-sm">예산 전체 저장</button>' : ''}
         </div>
 
         <div class="table-wrap">
@@ -59,11 +232,13 @@ export function renderSettingsView(container) {
                   <td>${renderPill(tagLabel(r.category), r.category.color)}</td>
                   <td>
                     <input type="number" class="table-input budget-amount-input" data-cat-id="${r.category.id}"
-                           step="1" min="0" value="${r.annualBudget || ''}" placeholder="0" inputmode="decimal" />
+                           step="1" min="0" value="${r.annualBudget || ''}" placeholder="0" inputmode="decimal"
+                           ${canWriteSettings ? '' : 'disabled'} />
                   </td>
                   <td>
                     <input type="number" class="table-input budget-thresh-input" data-cat-id="${r.category.id}"
-                           step="1" min="50" max="100" value="${r.thresholdPct || 90}" />
+                           step="1" min="50" max="100" value="${r.thresholdPct || 90}"
+                           ${canWriteSettings ? '' : 'disabled'} />
                   </td>
                   <td class="text-right"><strong>${formatGBPShort(r.spent)}</strong></td>
                   <td class="text-right ${r.remaining < 0 ? 'text-rose' : ''}">
@@ -95,9 +270,8 @@ export function renderSettingsView(container) {
         </div>
       </section>
 
-      <!-- 2. Two-column Management: Expense Categories & Offering Types -->
+      <!-- 3. Expense Categories & Offering Types -->
       <div class="settings-two-col">
-        <!-- Expense Code Categories -->
         <section class="card">
           <div class="card-header">
             <div class="card-title-group">
@@ -106,33 +280,34 @@ export function renderSettingsView(container) {
             </div>
           </div>
           <p class="section-desc">코드와 항목을 추가하면 지출 입력의 다중 선택(Select) 목록에 즉시 반영됩니다.</p>
-          <form id="add-exp-cat-form" class="inline-form-stack">
-            <div class="form-row-inline">
-              <input id="set-cat-code" type="text" required placeholder="코드 (예: 222)" style="width:105px;" />
-              <input id="set-cat-name" type="text" required placeholder="항목명 (예: Youth Camp)" style="flex:1;" />
-              <button type="submit" class="btn btn-primary btn-sm">추가</button>
-            </div>
-            <div class="color-swatches compact-swatches">
-              ${TAG_COLORS.slice(0, 10).map((c, i) => `
-                <label class="swatch swatch-sm">
-                  <input type="radio" name="set-cat-color" value="${c}" ${i === 3 ? 'checked' : ''} />
-                  <span style="background:${c}"></span>
-                </label>
-              `).join('')}
-            </div>
-          </form>
+          ${canWriteSettings ? `
+            <form id="add-exp-cat-form" class="inline-form-stack">
+              <div class="form-row-inline">
+                <input id="set-cat-code" type="text" required placeholder="코드 (예: 222)" style="width:105px;" />
+                <input id="set-cat-name" type="text" required placeholder="항목명 (예: Youth Camp)" style="flex:1;" />
+                <button type="submit" class="btn btn-primary btn-sm">추가</button>
+              </div>
+              <div class="color-swatches compact-swatches">
+                ${TAG_COLORS.slice(0, 10).map((c, i) => `
+                  <label class="swatch swatch-sm">
+                    <input type="radio" name="set-cat-color" value="${c}" ${i === 3 ? 'checked' : ''} />
+                    <span style="background:${c}"></span>
+                  </label>
+                `).join('')}
+              </div>
+            </form>
+          ` : ''}
 
           <div class="chip-list">
             ${state.expenseCategories.map(c => `
               <div class="manage-chip">
                 ${renderPill(tagLabel(c), c.color)}
-                <button class="chip-del" data-del-exp-cat="${c.id}" title="삭제">✕</button>
+                ${canWriteSettings ? `<button class="chip-del" data-del-exp-cat="${c.id}" title="삭제">✕</button>` : ''}
               </div>
             `).join('')}
           </div>
         </section>
 
-        <!-- Offering Types & Income Tags -->
         <section class="card">
           <div class="card-header">
             <div class="card-title-group">
@@ -141,44 +316,48 @@ export function renderSettingsView(container) {
             </div>
           </div>
           <p class="section-desc">수입 탭의 헌금 Select 드롭다운 항목을 관리합니다.</p>
-          <form id="add-offering-type-form" class="inline-form-stack">
-            <div class="form-row-inline">
-              <input id="set-ot-name" type="text" required placeholder="헌금 종류 (예: 건축헌금)" style="flex:1;" />
-              <button type="submit" class="btn btn-primary btn-sm">추가</button>
-            </div>
-            <div class="color-swatches compact-swatches">
-              ${TAG_COLORS.slice(0, 10).map((c, i) => `
-                <label class="swatch swatch-sm">
-                  <input type="radio" name="set-ot-color" value="${c}" ${i === 0 ? 'checked' : ''} />
-                  <span style="background:${c}"></span>
-                </label>
-              `).join('')}
-            </div>
-          </form>
+          ${canWriteSettings ? `
+            <form id="add-offering-type-form" class="inline-form-stack">
+              <div class="form-row-inline">
+                <input id="set-ot-name" type="text" required placeholder="헌금 종류 (예: 건축헌금)" style="flex:1;" />
+                <button type="submit" class="btn btn-primary btn-sm">추가</button>
+              </div>
+              <div class="color-swatches compact-swatches">
+                ${TAG_COLORS.slice(0, 10).map((c, i) => `
+                  <label class="swatch swatch-sm">
+                    <input type="radio" name="set-ot-color" value="${c}" ${i === 0 ? 'checked' : ''} />
+                    <span style="background:${c}"></span>
+                  </label>
+                `).join('')}
+              </div>
+            </form>
+          ` : ''}
 
           <div class="chip-list" style="margin-bottom:20px;">
             ${state.offeringTypes.map(ot => `
               <div class="manage-chip">
                 ${renderPill(ot.name, ot.color)}
-                <button class="chip-del" data-del-ot="${ot.id}" title="삭제">✕</button>
+                ${canWriteSettings ? `<button class="chip-del" data-del-ot="${ot.id}" title="삭제">✕</button>` : ''}
               </div>
             `).join('')}
           </div>
 
           <div class="divider"></div>
           <h3 class="sub-heading">수입 상위 태그 (Income Tags)</h3>
-          <form id="add-inc-tag-form" class="form-row-inline" style="margin-bottom:10px;">
-            <input id="set-it-code" type="text" required placeholder="코드 (예: 105)" style="width:95px;" />
-            <input id="set-it-name" type="text" required placeholder="태그명 (예: Bank Interest)" style="flex:1;" />
-            <button type="submit" class="btn btn-secondary btn-sm">추가</button>
-          </form>
+          ${canWriteSettings ? `
+            <form id="add-inc-tag-form" class="form-row-inline" style="margin-bottom:10px;">
+              <input id="set-it-code" type="text" required placeholder="코드 (예: 105)" style="width:95px;" />
+              <input id="set-it-name" type="text" required placeholder="태그명 (예: Bank Interest)" style="flex:1;" />
+              <button type="submit" class="btn btn-secondary btn-sm">추가</button>
+            </form>
+          ` : ''}
           <div class="chip-list">
             ${state.incomeTags.map(t => renderPill(tagLabel(t), t.color)).join('')}
           </div>
         </section>
       </div>
 
-      <!-- 3. Donors List Manager (with Bulk Add!) -->
+      <!-- 4. Donors List Manager -->
       <section class="card">
         <div class="card-header">
           <div class="card-title-group">
@@ -188,103 +367,211 @@ export function renderSettingsView(container) {
           </div>
         </div>
 
-        <div class="settings-two-col">
-          <form id="add-single-donor-form" class="form-stack">
-            <label style="font-size:0.84rem;font-weight:600;">개별 추가</label>
-            <div class="form-row-inline">
-              <input id="set-donor-name" type="text" required placeholder="이름 입력 (예: 홍길동 또는 홍길동+김영희)" style="flex:1;" />
-              <button type="submit" class="btn btn-primary btn-sm">추가</button>
-            </div>
-          </form>
+        ${canWriteSettings ? `
+          <div class="settings-two-col">
+            <form id="add-single-donor-form" class="form-stack">
+              <label style="font-size:0.84rem;font-weight:600;">개별 추가</label>
+              <div class="form-row-inline">
+                <input id="set-donor-name" type="text" required placeholder="이름 입력 (예: 홍길동 또는 홍길동+김영희)" style="flex:1;" />
+                <button type="submit" class="btn btn-primary btn-sm">추가</button>
+              </div>
+            </form>
 
-          <form id="bulk-donor-form" class="form-stack">
-            <label style="font-size:0.84rem;font-weight:600;">여러 명 한꺼번에 추가 (줄바꿈 또는 쉼표 구분)</label>
-            <div class="form-row-inline">
-              <textarea id="set-donor-bulk" rows="2" placeholder="홍길동, 김철수, 이영희..." style="flex:1;"></textarea>
-              <button type="submit" class="btn btn-secondary btn-sm">일괄 등록</button>
-            </div>
-          </form>
-        </div>
+            <form id="bulk-donor-form" class="form-stack">
+              <label style="font-size:0.84rem;font-weight:600;">여러 명 한꺼번에 추가 (줄바꿈 또는 쉼표 구분)</label>
+              <div class="form-row-inline">
+                <textarea id="set-donor-bulk" rows="2" placeholder="홍길동, 김철수, 이영희..." style="flex:1;"></textarea>
+                <button type="submit" class="btn btn-secondary btn-sm">일괄 등록</button>
+              </div>
+            </form>
+          </div>
+        ` : ''}
 
         <div class="chip-list" style="margin-top:14px;">
           ${state.donors.map(d => `
             <div class="manage-chip donor-manage-chip">
               <span>${escapeHtml(d.name)}</span>
-              <button class="chip-del" data-del-donor="${d.id}" title="삭제">✕</button>
+              ${canWriteSettings ? `<button class="chip-del" data-del-donor="${d.id}" title="삭제">✕</button>` : ''}
             </div>
           `).join('')}
         </div>
       </section>
 
-      <!-- 4. Team Access & Backup / Excel Export -->
-      <div class="settings-two-col">
-        <section class="card">
-          <div class="card-header">
-            <div class="card-title-group">
-              <span class="card-icon">🔐</span>
-              <h2>팀 공유 및 접근 권한</h2>
-            </div>
+      <!-- 5. Backup & Excel Export -->
+      <section class="card">
+        <div class="card-header">
+          <div class="card-title-group">
+            <span class="card-icon">📊</span>
+            <h2>Excel 내보내기 & 클라우드 동기화 정보</h2>
           </div>
-          <p class="section-desc">
-            같은 계정으로 맥미니·맥북·아이폰 16에 로그인하거나, 아래에 다른 회계 담당자의 이메일을 추가해 팀으로 함께 관리할 수 있습니다.
-          </p>
-
-          ${isAdmin ? `
-            <form id="invite-member-form" class="form-row-inline" style="margin-bottom:14px;">
-              <input id="invite-email" type="email" required placeholder="초대할 팀원 이메일" style="flex:1;" />
-              <input id="invite-name" type="text" placeholder="이름" style="width:110px;" />
-              <select id="invite-role" style="width:96px;">
-                <option value="member">멤버</option>
-                <option value="admin">관리자</option>
-              </select>
-              <button type="submit" class="btn btn-primary btn-sm">초대</button>
-            </form>
-          ` : ''}
-
-          <div class="member-list">
-            ${state.teamMembers.map(m => `
-              <div class="member-row">
-                <div>
-                  <div class="member-name">
-                    ${escapeHtml(m.display_name || m.email.split('@')[0])}
-                    <span class="badge ${m.role === 'admin' ? 'badge-ok' : 'badge-neutral'}">${m.role}</span>
-                    ${m.user_id ? '<span class="badge badge-ok">연결됨</span>' : '<span class="badge badge-warn">가입 대기</span>'}
-                  </div>
-                  <div class="member-email">${escapeHtml(m.email)}</div>
-                </div>
-                ${isAdmin && m.email.toLowerCase() !== state.user?.email?.toLowerCase() ? `
-                  <button class="btn-icon-sm text-rose" data-del-member="${m.id}">제거</button>
-                ` : ''}
-              </div>
-            `).join('')}
-          </div>
-        </section>
-
-        <section class="card">
-          <div class="card-header">
-            <div class="card-title-group">
-              <span class="card-icon">📊</span>
-              <h2>Excel 내보내기 & 클라우드 백업</h2>
-            </div>
-          </div>
-          <p class="section-desc">
-            모든 수입(헌금 세부 내역 포함), 지출, 월별 요약, 예산 대비 실적 시트를 하나의 Excel(<code>.xlsx</code>) 파일로 내려받을 수 있습니다.
-          </p>
+        </div>
+        <div class="settings-two-col">
           <div class="export-actions">
-            <button id="btn-settings-excel" class="btn btn-primary" style="width:100%;">📥 ${year}년 전체 회계 내역 Excel (.xlsx) 다운로드</button>
+            <button id="btn-settings-excel" class="btn btn-primary" style="width:100%;">📥 ${year}년 회계 내역 Excel (.xlsx) 다운로드</button>
             <button id="btn-settings-json" class="btn btn-secondary" style="width:100%;">💾 JSON 원본 백업 다운로드</button>
           </div>
           <div class="sync-info-box">
-            <div><strong>Supabase Cloud 프로젝트:</strong> bkc-finance (London eu-west-2)</div>
+            <div><strong>내 계정:</strong> ${escapeHtml(state.user?.email || '')} (${escapeHtml(getPermissionSummaryLabel(state.member))})</div>
+            <div><strong>Supabase Cloud:</strong> bkc-finance (London eu-west-2)</div>
             <div><strong>실시간 동기화 상태:</strong> ${state.syncStatus === 'SUBSCRIBED' ? '🟢 실시간 연결됨' : '🟡 연결 확인 중'}</div>
-            <div><strong>아이폰 16 앱 설치 방법:</strong> Safari에서 이 주소 열기 → 하단 공유 버튼 → <strong>홈 화면에 추가</strong></div>
+            <div><strong>iPhone 16 앱 설치:</strong> Safari 공유 버튼 → <strong>홈 화면에 추가</strong></div>
           </div>
-        </section>
-      </div>
+        </div>
+      </section>
     </div>
   `;
 
-  // Save All Budgets
+  // ---------- Admin Permission Handlers ----------
+  if (admin) {
+    // Open signup toggle
+    document.getElementById('toggle-open-signup')?.addEventListener('change', async (e) => {
+      try {
+        await updateWorkspaceSettings({ allow_open_signup: e.target.checked });
+        showToast(
+          e.target.checked
+            ? '신규 가입 멤버에게 [대시보드만 읽기] 기본 권한이 자동 부여됩니다.'
+            : '초대된 이메일만 가입/접근할 수 있도록 변경되었습니다.',
+          'success'
+        );
+      } catch (err) {
+        showToast(`설정 저장 실패: ${err.message}`, 'error');
+      }
+    });
+
+    // Invite form preset <-> tab dropdown sync
+    const invPreset = document.getElementById('invite-preset');
+    const invDash = document.getElementById('inv-perm-dashboard');
+    const invInc = document.getElementById('inv-perm-income');
+    const invExp = document.getElementById('inv-perm-expenses');
+    const invSet = document.getElementById('inv-perm-settings');
+
+    const applyInvitePreset = (key) => {
+      const p = PERMISSION_PRESETS[key];
+      if (!p) return;
+      const isAdm = p.role === 'admin';
+      invDash.value = p.perm_dashboard;
+      invInc.value = p.perm_income;
+      invExp.value = p.perm_expenses;
+      invSet.value = p.perm_settings;
+      [invDash, invInc, invExp, invSet].forEach(el => { el.disabled = isAdm; });
+    };
+
+    invPreset?.addEventListener('change', () => {
+      if (invPreset.value === 'custom') {
+        [invDash, invInc, invExp, invSet].forEach(el => { el.disabled = false; });
+      } else {
+        applyInvitePreset(invPreset.value);
+      }
+    });
+
+    [invDash, invInc, invExp, invSet].forEach(el => {
+      el?.addEventListener('change', () => {
+        invPreset.value = detectPresetKey({
+          role: 'member',
+          perm_dashboard: invDash.value,
+          perm_income: invInc.value,
+          perm_expenses: invExp.value,
+          perm_settings: invSet.value,
+        });
+      });
+    });
+
+    document.getElementById('invite-member-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const email = document.getElementById('invite-email').value.trim();
+      const display_name = document.getElementById('invite-name').value.trim();
+      const role = invPreset.value === 'admin' ? 'admin' : 'member';
+      try {
+        await inviteTeamMember({
+          email,
+          display_name,
+          role,
+          perm_dashboard: invDash.value,
+          perm_income: invInc.value,
+          perm_expenses: invExp.value,
+          perm_settings: invSet.value,
+        });
+        showToast(`${email} 멤버가 초대되었습니다.`, 'success');
+      } catch (err) {
+        showToast(`초대 실패: ${err.message}`, 'error');
+      }
+    });
+
+    // Existing member preset <-> individual tab selects
+    container.querySelectorAll('.member-preset-select').forEach(presetEl => {
+      const mid = presetEl.dataset.presetFor;
+      const getFieldEl = (field) => container.querySelector(`[data-mperm="${mid}"][data-field="${field}"]`);
+
+      presetEl.addEventListener('change', () => {
+        const key = presetEl.value;
+        const fields = ['perm_dashboard', 'perm_income', 'perm_expenses', 'perm_settings'].map(getFieldEl);
+        if (key === 'custom') {
+          fields.forEach(el => { if (el) el.disabled = false; });
+          return;
+        }
+        const p = PERMISSION_PRESETS[key];
+        if (!p) return;
+        const isAdm = p.role === 'admin';
+        getFieldEl('perm_dashboard').value = p.perm_dashboard;
+        getFieldEl('perm_income').value = p.perm_income;
+        getFieldEl('perm_expenses').value = p.perm_expenses;
+        getFieldEl('perm_settings').value = p.perm_settings;
+        fields.forEach(el => { if (el) el.disabled = isAdm; });
+      });
+
+      ['perm_dashboard', 'perm_income', 'perm_expenses', 'perm_settings'].forEach(field => {
+        getFieldEl(field)?.addEventListener('change', () => {
+          presetEl.value = detectPresetKey({
+            role: 'member',
+            perm_dashboard: getFieldEl('perm_dashboard').value,
+            perm_income: getFieldEl('perm_income').value,
+            perm_expenses: getFieldEl('perm_expenses').value,
+            perm_settings: getFieldEl('perm_settings').value,
+          });
+        });
+      });
+    });
+
+    // Save member permissions button
+    container.querySelectorAll('[data-save-member]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const mid = Number(btn.dataset.saveMember);
+        const presetEl = container.querySelector(`[data-preset-for="${mid}"]`);
+        const getVal = (field) => container.querySelector(`[data-mperm="${mid}"][data-field="${field}"]`)?.value;
+        const role = presetEl?.value === 'admin' ? 'admin' : 'member';
+        btn.disabled = true;
+        btn.textContent = '저장 중...';
+        try {
+          await updateTeamMemberPermissions(mid, {
+            role,
+            perm_dashboard: getVal('perm_dashboard') || 'none',
+            perm_income: getVal('perm_income') || 'none',
+            perm_expenses: getVal('perm_expenses') || 'none',
+            perm_settings: getVal('perm_settings') || 'none',
+          });
+          showToast('멤버 권한이 저장되어 실시간으로 반영되었습니다.', 'success');
+        } catch (err) {
+          showToast(`권한 저장 실패: ${err.message}`, 'error');
+          btn.disabled = false;
+          btn.textContent = '권한 저장';
+        }
+      });
+    });
+
+    container.querySelectorAll('[data-del-member]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        if (!confirm('이 멤버의 접근 권한을 완전히 제거할까요?')) return;
+        try {
+          await removeTeamMember(Number(btn.dataset.delMember));
+          showToast('멤버가 제거되었습니다.', 'info');
+        } catch (err) {
+          showToast(`제거 실패: ${err.message}`, 'error');
+        }
+      });
+    });
+  }
+
+  // ---------- Budget & Lists Handlers ----------
   document.getElementById('btn-save-all-budgets')?.addEventListener('click', async () => {
     const btn = document.getElementById('btn-save-all-budgets');
     btn.disabled = true;
@@ -315,7 +602,6 @@ export function renderSettingsView(container) {
     }
   });
 
-  // Add Expense Category
   document.getElementById('add-exp-cat-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const code = document.getElementById('set-cat-code').value.trim();
@@ -331,10 +617,9 @@ export function renderSettingsView(container) {
 
   container.querySelectorAll('[data-del-exp-cat]').forEach(btn => {
     btn.addEventListener('click', async () => {
-      const id = Number(btn.dataset.delExpCat);
       if (!confirm('이 지출 코드 항목을 삭제할까요? 연결된 예산도 함께 삭제됩니다.')) return;
       try {
-        await deleteExpenseCategory(id);
+        await deleteExpenseCategory(Number(btn.dataset.delExpCat));
         showToast('지출 항목이 삭제되었습니다.', 'info');
       } catch (err) {
         showToast(`삭제 실패: ${err.message}`, 'error');
@@ -342,7 +627,6 @@ export function renderSettingsView(container) {
     });
   });
 
-  // Add Offering Type
   document.getElementById('add-offering-type-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const name = document.getElementById('set-ot-name').value.trim();
@@ -367,7 +651,6 @@ export function renderSettingsView(container) {
     });
   });
 
-  // Add Income Tag
   document.getElementById('add-inc-tag-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const code = document.getElementById('set-it-code').value.trim();
@@ -380,7 +663,6 @@ export function renderSettingsView(container) {
     }
   });
 
-  // Add Single Donor
   document.getElementById('add-single-donor-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const name = document.getElementById('set-donor-name').value.trim();
@@ -392,7 +674,6 @@ export function renderSettingsView(container) {
     }
   });
 
-  // Bulk Add Donors
   document.getElementById('bulk-donor-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const raw = document.getElementById('set-donor-bulk').value;
@@ -418,33 +699,6 @@ export function renderSettingsView(container) {
     });
   });
 
-  // Invite Team Member
-  document.getElementById('invite-member-form')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const email = document.getElementById('invite-email').value.trim();
-    const display_name = document.getElementById('invite-name').value.trim();
-    const role = document.getElementById('invite-role').value;
-    try {
-      await inviteTeamMember({ email, display_name, role });
-      showToast(`${email} 계정이 팀원 목록에 추가되었습니다. 해당 이메일로 회원가입하면 바로 공유됩니다.`, 'success', 4500);
-    } catch (err) {
-      showToast(`초대 실패: ${err.message}`, 'error');
-    }
-  });
-
-  container.querySelectorAll('[data-del-member]').forEach(btn => {
-    btn.addEventListener('click', async () => {
-      if (!confirm('이 팀원의 접근 권한을 제거할까요?')) return;
-      try {
-        await removeTeamMember(Number(btn.dataset.delMember));
-        showToast('팀원이 제거되었습니다.', 'info');
-      } catch (err) {
-        showToast(`제거 실패: ${err.message}`, 'error');
-      }
-    });
-  });
-
-  // Exports
   document.getElementById('btn-settings-excel')?.addEventListener('click', exportFullExcel);
   document.getElementById('btn-settings-json')?.addEventListener('click', () => {
     const backup = {

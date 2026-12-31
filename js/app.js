@@ -1,5 +1,15 @@
 import { supabase, claimMembership, subscribeRealtime, unsubscribeRealtime } from './supabaseClient.js';
-import { state, loadAllData, subscribeState, notifyState, getBudgetSummary } from './state.js';
+import {
+  state,
+  loadAllData,
+  subscribeState,
+  notifyState,
+  getBudgetSummary,
+  canReadTab,
+  isAdmin,
+  ensureValidActiveTab,
+  getPermissionSummaryLabel,
+} from './state.js';
 import { AVAILABLE_YEARS } from './config.js';
 import { escapeHtml, showToast } from './utils.js';
 import { exportFullExcel } from './exportExcel.js';
@@ -55,6 +65,7 @@ async function handleSession(displayName = null) {
   state.member = member;
   state.authorized = true;
   unauthorizedEmail = null;
+  ensureValidActiveTab();
 
   try {
     await loadAllData();
@@ -99,13 +110,22 @@ function renderApp() {
     return;
   }
 
-  const budgetAlertsCount = getBudgetSummary().alerts.length;
-  const tabs = [
+  ensureValidActiveTab();
+
+  const budgetAlertsCount = (canReadTab('dashboard') || canReadTab('settings'))
+    ? getBudgetSummary().alerts.length
+    : 0;
+
+  const allTabs = [
     { id: 'dashboard', label: 'Main', ko: '대시보드', icon: '📊' },
     { id: 'income', label: 'Income', ko: '수입·헌금', icon: '💚' },
     { id: 'expenses', label: 'Expenses', ko: '지출', icon: '🧾' },
     { id: 'settings', label: 'Budgets & Lists', ko: '예산·설정', icon: '⚙️', badge: budgetAlertsCount },
   ];
+
+  // Show ONLY tabs the member has permission to view
+  const visibleTabs = allTabs.filter(t => canReadTab(t.id));
+  const permSummary = getPermissionSummaryLabel(state.member);
 
   appRoot.innerHTML = `
     <div class="app-shell">
@@ -125,19 +145,25 @@ function renderApp() {
             </div>
           </div>
 
-          <!-- Desktop Tab Navigation -->
-          <nav class="desktop-nav" aria-label="주 메뉴">
-            ${tabs.map(t => `
-              <button type="button" class="nav-tab ${state.activeTab === t.id ? 'active' : ''}" data-tab="${t.id}">
-                <span>${t.icon}</span>
-                <span>${t.ko}</span>
-                ${t.badge > 0 ? `<span class="nav-alert-dot" title="예산 경고 ${t.badge}건">${t.badge}</span>` : ''}
-              </button>
-            `).join('')}
-          </nav>
+          <!-- Desktop Tab Navigation (Filtered by Member Permissions) -->
+          ${visibleTabs.length > 0 ? `
+            <nav class="desktop-nav" aria-label="주 메뉴">
+              ${visibleTabs.map(t => `
+                <button type="button" class="nav-tab ${state.activeTab === t.id ? 'active' : ''}" data-tab="${t.id}">
+                  <span>${t.icon}</span>
+                  <span>${t.ko}</span>
+                  ${t.badge > 0 ? `<span class="nav-alert-dot" title="예산 경고 ${t.badge}건">${t.badge}</span>` : ''}
+                </button>
+              `).join('')}
+            </nav>
+          ` : ''}
 
           <!-- Header Actions -->
           <div class="header-actions">
+            ${!isAdmin() ? `
+              <span class="perm-pill hide-sm" title="내 접근 권한: ${escapeHtml(permSummary)}">🔒 ${escapeHtml(permSummary)}</span>
+            ` : ''}
+
             <div class="sync-pill" title="Supabase Cloud Realtime Sync">
               <span id="sync-dot" class="sync-dot ${state.syncStatus === 'SUBSCRIBED' ? 'live' : 'connecting'}"></span>
               <span id="sync-text" class="sync-label">${state.syncStatus === 'SUBSCRIBED' ? '실시간 동기화' : '연결 중...'}</span>
@@ -147,9 +173,11 @@ function renderApp() {
               ${AVAILABLE_YEARS.map(y => `<option value="${y}" ${y === state.selectedYear ? 'selected' : ''}>${y}</option>`).join('')}
             </select>
 
-            <button id="btn-export-excel" class="btn btn-excel btn-sm" title="전체 수입·지출·예산 Excel (.xlsx) 다운로드">
-              <span>📥</span><span class="hide-xs">Excel</span>
-            </button>
+            ${visibleTabs.length > 0 ? `
+              <button id="btn-export-excel" class="btn btn-excel btn-sm" title="권한 범위 내 Excel (.xlsx) 다운로드">
+                <span>📥</span><span class="hide-xs">Excel</span>
+              </button>
+            ` : ''}
 
             <button id="btn-signout" class="btn btn-ghost btn-sm" title="${escapeHtml(state.user?.email || '')} 로그아웃">
               <span class="hide-sm">로그아웃</span><span class="show-sm">⎋</span>
@@ -162,30 +190,35 @@ function renderApp() {
       <main id="main-content" class="main-content"></main>
 
       <!-- iPhone 16 / Mobile Bottom Tab Bar -->
-      <nav class="mobile-bottom-nav" aria-label="모바일 메뉴">
-        ${tabs.map(t => `
-          <button type="button" class="mobile-nav-btn ${state.activeTab === t.id ? 'active' : ''}" data-tab="${t.id}">
-            <span class="mobile-nav-icon">
-              ${t.icon}
-              ${t.badge > 0 ? `<span class="mobile-alert-dot">${t.badge}</span>` : ''}
-            </span>
-            <span class="mobile-nav-label">${t.ko}</span>
-          </button>
-        `).join('')}
-      </nav>
+      ${visibleTabs.length > 1 ? `
+        <nav class="mobile-bottom-nav" style="grid-template-columns:repeat(${visibleTabs.length}, 1fr);" aria-label="모바일 메뉴">
+          ${visibleTabs.map(t => `
+            <button type="button" class="mobile-nav-btn ${state.activeTab === t.id ? 'active' : ''}" data-tab="${t.id}">
+              <span class="mobile-nav-icon">
+                ${t.icon}
+                ${t.badge > 0 ? `<span class="mobile-alert-dot">${t.badge}</span>` : ''}
+              </span>
+              <span class="mobile-nav-label">${t.ko}</span>
+            </button>
+          `).join('')}
+        </nav>
+      ` : ''}
     </div>
   `;
 
-  // Bind global navigation & actions
   document.getElementById('brand-home')?.addEventListener('click', () => {
-    state.activeTab = 'dashboard';
-    state.selectedBatchId = null;
-    notifyState();
+    if (visibleTabs.length > 0) {
+      state.activeTab = visibleTabs[0].id;
+      state.selectedBatchId = null;
+      notifyState();
+    }
   });
 
   appRoot.querySelectorAll('[data-tab]').forEach(btn => {
     btn.addEventListener('click', () => {
-      state.activeTab = btn.dataset.tab;
+      const targetTab = btn.dataset.tab;
+      if (!canReadTab(targetTab)) return;
+      state.activeTab = targetTab;
       if (state.activeTab !== 'income') state.selectedBatchId = null;
       notifyState();
       window.scrollTo({ top: 0, behavior: 'instant' });
@@ -212,28 +245,37 @@ function renderApp() {
     showToast('로그아웃되었습니다.', 'info');
   });
 
-  // Render active tab view
   const mainEl = document.getElementById('main-content');
   if (!mainEl) return;
 
-  if (state.activeTab === 'dashboard') {
+  if (state.activeTab === 'none' || visibleTabs.length === 0) {
+    destroyDashboardCharts();
+    mainEl.innerHTML = `
+      <div class="card empty-state">
+        <div class="empty-icon">🔒</div>
+        <h3>현재 허용된 탭 권한이 없습니다</h3>
+        <p><strong>${escapeHtml(state.user?.email || '')}</strong> 계정에 부여된 탭 권한이 아직 없습니다.<br/>관리자(Admin)에게 대시보드, 수입 또는 지출 탭 접근 권한을 요청해 주세요.</p>
+      </div>
+    `;
+    return;
+  }
+
+  if (state.activeTab === 'dashboard' && canReadTab('dashboard')) {
     renderDashboardView(mainEl);
-  } else if (state.activeTab === 'income') {
+  } else if (state.activeTab === 'income' && canReadTab('income')) {
     destroyDashboardCharts();
     renderIncomeView(mainEl);
-  } else if (state.activeTab === 'expenses') {
+  } else if (state.activeTab === 'expenses' && canReadTab('expenses')) {
     destroyDashboardCharts();
     renderExpensesView(mainEl);
-  } else if (state.activeTab === 'settings') {
+  } else if (state.activeTab === 'settings' && canReadTab('settings')) {
     destroyDashboardCharts();
     renderSettingsView(mainEl);
   }
 }
 
-// Subscribe state changes -> re-render
 subscribeState(renderApp);
 
-// Listen to Supabase Auth state changes across tabs & email confirmation redirects
 supabase.auth.onAuthStateChange((event) => {
   if (event === 'SIGNED_OUT') {
     handleSession();
@@ -242,5 +284,4 @@ supabase.auth.onAuthStateChange((event) => {
   }
 });
 
-// Boot application
 handleSession();

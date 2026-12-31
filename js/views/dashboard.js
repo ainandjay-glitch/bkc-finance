@@ -1,5 +1,7 @@
 import {
   state,
+  canReadTab,
+  canWriteTab,
   getMonthlyFinanceFlow,
   getTotals,
   getBudgetSummary,
@@ -35,10 +37,12 @@ export function renderDashboardView(container) {
 
   const year = state.selectedYear;
   const flow = getMonthlyFinanceFlow();
-  const { totalIncome, totalExpenses, netSaving } = getTotals();
+  const { totalIncome, totalExpenses, netSaving, incomeBatchCount, expenseCount } = getTotals();
   const budget = getBudgetSummary();
   const incomeBreak = getIncomeBreakdown();
   const expenseBreak = getExpenseBreakdown();
+  const canOpenSettings = canWriteTab('settings');
+  const canJumpExpenses = canReadTab('expenses');
 
   const filteredMonths = state.dashboardQuarter === 'all'
     ? flow
@@ -71,7 +75,7 @@ export function renderDashboardView(container) {
               `).join('')}
             </div>
           </div>
-          <button class="btn btn-sm btn-ghost" data-goto-tab="settings">예산 조정</button>
+          ${canOpenSettings ? '<button class="btn btn-sm btn-ghost" data-goto-tab="settings">예산 조정</button>' : ''}
         </div>
       ` : ''}
 
@@ -80,12 +84,12 @@ export function renderDashboardView(container) {
         <div class="kpi-card">
           <div class="kpi-label">Total Income (${year})</div>
           <div class="kpi-value text-emerald">${formatGBP(totalIncome)}</div>
-          <div class="kpi-sub">${state.incomeBatches.length}건 수입 기록</div>
+          <div class="kpi-sub">${incomeBatchCount}건 수입 기록</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">Total Expenses (${year})</div>
           <div class="kpi-value text-rose">${formatGBP(totalExpenses)}</div>
-          <div class="kpi-sub">${state.expenses.length}건 지출 기록</div>
+          <div class="kpi-sub">${expenseCount}건 지출 기록</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">Net Saving</div>
@@ -110,7 +114,7 @@ export function renderDashboardView(container) {
             <div class="kpi-sub">${formatGBPShort(budget.totalExpensesAll)} / ${formatGBPShort(budget.totalBudget)} (잔여 ${formatGBPShort(budget.overallRemaining)})</div>
           ` : `
             <div class="kpi-value text-muted" style="font-size:1.1rem;">예산 미설정</div>
-            <div class="kpi-sub"><button class="link-btn" data-goto-tab="settings">올해 항목별 예산 입력하기 →</button></div>
+            <div class="kpi-sub">${canOpenSettings ? '<button class="link-btn" data-goto-tab="settings">올해 항목별 예산 입력하기 →</button>' : '관리자가 예산을 설정하면 표시됩니다'}</div>
           `}
         </div>
       </section>
@@ -189,13 +193,13 @@ export function renderDashboardView(container) {
             <h2>${year} Budget Tracking</h2>
             <span class="card-hint">예산 대비 사용 현황 · 잔여 10% 이하 자동 경고</span>
           </div>
-          <button class="btn btn-sm btn-secondary" data-goto-tab="settings">예산 입력 / 수정</button>
+          ${canOpenSettings ? '<button class="btn btn-sm btn-secondary" data-goto-tab="settings">예산 입력 / 수정</button>' : ''}
         </div>
 
         ${budgetedRows.length === 0 ? `
           <div class="empty-state-compact">
             올해 각 항목별 예산을 설정하면 지출 입력 시마다 실시간으로 사용률과 10% 이하 경고가 표시됩니다.
-            <button class="btn btn-primary btn-sm" style="margin-left:10px;" data-goto-tab="settings">예산 설정하기</button>
+            ${canOpenSettings ? '<button class="btn btn-primary btn-sm" style="margin-left:10px;" data-goto-tab="settings">예산 설정하기</button>' : ''}
           </div>
         ` : `
           <div class="budget-grid">
@@ -257,7 +261,7 @@ export function renderDashboardView(container) {
 
         <div class="months-grid">
           ${filteredMonths.map(m => `
-            <div class="month-card" data-month-jump="${m.num}">
+            <div class="month-card ${canJumpExpenses ? '' : 'month-card-static'}" ${canJumpExpenses ? `data-month-jump="${m.num}"` : ''}>
               <div class="month-card-head">
                 <span class="month-dot" style="border-color:${m.color};"></span>
                 <span class="month-name">${m.name}</span>

@@ -1,5 +1,6 @@
 import {
   state,
+  canWriteTab,
   notifyState,
   getItemsForBatch,
   getBatchEffectiveTotal,
@@ -28,6 +29,7 @@ import {
 } from '../utils.js';
 
 export function renderIncomeView(container) {
+  const canWrite = canWriteTab('income');
   const tagMap = new Map(state.incomeTags.map(t => [t.id, t]));
   const typeMap = new Map(state.offeringTypes.map(t => [t.id, t]));
   const donorMap = new Map(state.donors.map(d => [d.id, d]));
@@ -59,7 +61,7 @@ export function renderIncomeView(container) {
   const totalFilteredIncome = filteredBatches.reduce((s, b) => s + getBatchEffectiveTotal(b), 0);
 
   if (selectedBatch) {
-    renderBatchDetailSheet(container, selectedBatch, { tagMap, typeMap, donorMap });
+    renderBatchDetailSheet(container, selectedBatch, { tagMap, typeMap, donorMap, canWrite });
     return;
   }
 
@@ -77,8 +79,9 @@ export function renderIncomeView(container) {
           <input type="search" id="income-search" class="search-input" placeholder="헌금명 또는 헌금자 검색..." value="${escapeHtml(state.incomeSearch)}" />
         </div>
         <div class="toolbar-right">
+          ${!canWrite ? '<span class="badge badge-neutral">👁️ 읽기 전용</span>' : ''}
           <div class="toolbar-total">합계 <strong>${formatGBP(totalFilteredIncome)}</strong></div>
-          <button id="btn-new-income-batch" class="btn btn-primary">+ 새 수입 / 주일헌금</button>
+          ${canWrite ? '<button id="btn-new-income-batch" class="btn btn-primary">+ 새 수입 / 주일헌금</button>' : ''}
         </div>
       </div>
 
@@ -87,7 +90,7 @@ export function renderIncomeView(container) {
           <div class="empty-icon">💚</div>
           <h3>${state.selectedYear}년 수입 내역이 아직 없습니다</h3>
           <p>예: <code>WK40_주일헌금</code> 처럼 주간 헌금 또는 수입 항목을 만들고, 안에서 헌금 종류와 헌금자별 금액을 빠르게 입력할 수 있습니다.</p>
-          <button id="btn-new-income-empty" class="btn btn-primary">+ 첫 수입 / 주일헌금 등록하기</button>
+          ${canWrite ? '<button id="btn-new-income-empty" class="btn btn-primary">+ 첫 수입 / 주일헌금 등록하기</button>' : ''}
         </div>
       ` : `
         <div class="card table-card">
@@ -130,7 +133,7 @@ export function renderIncomeView(container) {
                       <td class="text-right"><strong class="text-emerald">${formatGBP(total)}</strong></td>
                       <td class="text-right" onclick="event.stopPropagation()">
                         <button class="btn-icon-sm" title="열기" data-open-batch="${b.id}">열기</button>
-                        <button class="btn-icon-sm text-rose" title="삭제" data-del-batch="${b.id}">삭제</button>
+                        ${canWrite ? `<button class="btn-icon-sm text-rose" title="삭제" data-del-batch="${b.id}">삭제</button>` : ''}
                       </td>
                     </tr>
                   `;
@@ -188,7 +191,7 @@ export function renderIncomeView(container) {
 }
 
 // Notion Image 2 Style Itemized Offering Sheet!
-function renderBatchDetailSheet(container, batch, { tagMap, typeMap, donorMap }) {
+function renderBatchDetailSheet(container, batch, { tagMap, typeMap, donorMap, canWrite }) {
   const items = getItemsForBatch(batch.id);
   const tag = tagMap.get(batch.tag_id);
   const mObj = MONTHS[(batch.entry_month || 1) - 1];
@@ -202,9 +205,11 @@ function renderBatchDetailSheet(container, batch, { tagMap, typeMap, donorMap })
       <div class="detail-topbar">
         <button id="btn-back-batches" class="btn btn-ghost btn-sm">← 수입 목록으로</button>
         <div class="detail-topbar-actions">
-          <button id="btn-edit-batch-meta" class="btn btn-secondary btn-sm">정보 수정</button>
-          <button id="btn-quick-add-type" class="btn btn-secondary btn-sm">+ 헌금 종류 추가</button>
-          <button id="btn-quick-add-donor" class="btn btn-secondary btn-sm">+ 헌금자 추가</button>
+          ${canWrite ? `
+            <button id="btn-edit-batch-meta" class="btn btn-secondary btn-sm">정보 수정</button>
+            <button id="btn-quick-add-type" class="btn btn-secondary btn-sm">+ 헌금 종류 추가</button>
+            <button id="btn-quick-add-donor" class="btn btn-secondary btn-sm">+ 헌금자 추가</button>
+          ` : '<span class="badge badge-neutral">👁️ 읽기 전용</span>'}
         </div>
       </div>
 
@@ -253,30 +258,32 @@ function renderBatchDetailSheet(container, batch, { tagMap, typeMap, donorMap })
         </div>
 
         <!-- Inline Quick-Add Form (Fast Entry on Desktop & iPhone 16) -->
-        <form id="quick-add-item-form" class="inline-entry-bar">
-          <div class="inline-field">
-            <label>헌금 종류</label>
-            <select id="new-item-type" required>
-              ${activeOfferingTypes.map(ot => `<option value="${ot.id}">${escapeHtml(ot.name)}</option>`).join('')}
-            </select>
-          </div>
-          <div class="inline-field">
-            <label>헌금 드린 사람</label>
-            <select id="new-item-donor" required>
-              <option value="">선택하세요...</option>
-              ${activeDonors.map(d => `<option value="${d.id}">${escapeHtml(d.name)}</option>`).join('')}
-            </select>
-          </div>
-          <div class="inline-field inline-field-amt">
-            <label>금액 (£)</label>
-            <input id="new-item-amount" type="number" step="0.01" min="0" required placeholder="0.00" inputmode="decimal" />
-          </div>
-          <div class="inline-field inline-field-memo">
-            <label>메모 (선택)</label>
-            <input id="new-item-memo" type="text" placeholder="선택 입력" />
-          </div>
-          <button type="submit" id="btn-add-item-submit" class="btn btn-primary inline-submit-btn">+ 추가</button>
-        </form>
+        ${canWrite ? `
+          <form id="quick-add-item-form" class="inline-entry-bar">
+            <div class="inline-field">
+              <label>헌금 종류</label>
+              <select id="new-item-type" required>
+                ${activeOfferingTypes.map(ot => `<option value="${ot.id}">${escapeHtml(ot.name)}</option>`).join('')}
+              </select>
+            </div>
+            <div class="inline-field">
+              <label>헌금 드린 사람</label>
+              <select id="new-item-donor" required>
+                <option value="">선택하세요...</option>
+                ${activeDonors.map(d => `<option value="${d.id}">${escapeHtml(d.name)}</option>`).join('')}
+              </select>
+            </div>
+            <div class="inline-field inline-field-amt">
+              <label>금액 (£)</label>
+              <input id="new-item-amount" type="number" step="0.01" min="0" required placeholder="0.00" inputmode="decimal" />
+            </div>
+            <div class="inline-field inline-field-memo">
+              <label>메모 (선택)</label>
+              <input id="new-item-memo" type="text" placeholder="선택 입력" />
+            </div>
+            <button type="submit" id="btn-add-item-submit" class="btn btn-primary inline-submit-btn">+ 추가</button>
+          </form>
+        ` : ''}
 
         <div class="table-wrap">
           <table class="data-table offering-table">
@@ -287,14 +294,14 @@ function renderBatchDetailSheet(container, batch, { tagMap, typeMap, donorMap })
                 <th>헌금 드린 사람</th>
                 <th class="text-right">금액</th>
                 <th>메모</th>
-                <th class="text-right" style="width:90px;">관리</th>
+                ${canWrite ? '<th class="text-right" style="width:90px;">관리</th>' : ''}
               </tr>
             </thead>
             <tbody>
               ${items.length === 0 ? `
                 <tr>
-                  <td colspan="6" class="empty-table-cell">
-                    위 입력줄에서 헌금 종류 · 헌금 드린 사람 · 금액을 입력해 첫 항목을 추가해 보세요!
+                  <td colspan="${canWrite ? 6 : 5}" class="empty-table-cell">
+                    ${canWrite ? '위 입력줄에서 헌금 종류 · 헌금 드린 사람 · 금액을 입력해 첫 항목을 추가해 보세요!' : '등록된 세부 헌금 내역이 없습니다.'}
                   </td>
                 </tr>
               ` : items.map((it, idx) => {
@@ -307,10 +314,12 @@ function renderBatchDetailSheet(container, batch, { tagMap, typeMap, donorMap })
                     <td><span class="donor-chip">${escapeHtml(dn ? dn.name : '-')}</span></td>
                     <td class="text-right"><strong>${formatGBP(it.amount)}</strong></td>
                     <td class="text-muted">${escapeHtml(it.memo || '')}</td>
-                    <td class="text-right">
-                      <button class="btn-icon-sm" data-edit-item="${it.id}">수정</button>
-                      <button class="btn-icon-sm text-rose" data-del-item="${it.id}">삭제</button>
-                    </td>
+                    ${canWrite ? `
+                      <td class="text-right">
+                        <button class="btn-icon-sm" data-edit-item="${it.id}">수정</button>
+                        <button class="btn-icon-sm text-rose" data-del-item="${it.id}">삭제</button>
+                      </td>
+                    ` : ''}
                   </tr>
                 `;
               }).join('')}
@@ -319,7 +328,7 @@ function renderBatchDetailSheet(container, batch, { tagMap, typeMap, donorMap })
               <tr class="table-sum-row">
                 <td colspan="3" class="text-right"><strong>SUM</strong></td>
                 <td class="text-right"><strong class="sum-total-val">${formatGBP(total)}</strong></td>
-                <td colspan="2"></td>
+                <td colspan="${canWrite ? 2 : 1}"></td>
               </tr>
             </tfoot>
           </table>

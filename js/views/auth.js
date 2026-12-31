@@ -75,8 +75,8 @@ export function renderAuthView(container, { unauthorizedEmail = null, onAuthSucc
 
         <div class="auth-hint">
           ${authMode === 'signup'
-            ? '최초 가입 계정은 자동으로 <strong>관리자(Admin)</strong>로 등록됩니다. 이후 맥미니·맥북·아이폰에서 같은 계정으로 로그인하거나, 설정에서 팀원 이메일을 초대해 함께 사용할 수 있습니다.'
-            : '맥미니, 맥북, 아이폰 16에서 동일한 계정(또는 초대된 팀원 계정)으로 로그인하면 모든 내역이 실시간으로 동기화됩니다.'}
+            ? '최초 가입 계정은 <strong>관리자(Admin)</strong>로 등록되며, 이후 새로 가입하는 멤버는 기본으로 <strong>대시보드 읽기 전용</strong> 권한이 부여됩니다. 관리자가 설정에서 탭별 권한을 자유롭게 조정할 수 있습니다.'
+            : '맥미니, 맥북, 아이폰 16에서 로그인하면 부여된 권한 범위 내에서 모든 회계 내역이 실시간으로 동기화됩니다.'}
         </div>
       </div>
     </div>

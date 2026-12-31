@@ -2,25 +2,92 @@ import { supabase } from './supabaseClient.js';
 import { DEFAULT_YEAR } from './config.js';
 import { MONTHS } from './utils.js';
 
+export const PERMISSION_PRESETS = {
+  dashboard_only: {
+    label: '대시보드만 읽기 (기본값)',
+    role: 'member',
+    perm_dashboard: 'read',
+    perm_income: 'none',
+    perm_expenses: 'none',
+    perm_settings: 'none',
+  },
+  all_read: {
+    label: '전체 읽기 전용',
+    role: 'member',
+    perm_dashboard: 'read',
+    perm_income: 'read',
+    perm_expenses: 'read',
+    perm_settings: 'read',
+  },
+  all_write: {
+    label: '전체 읽기·쓰기',
+    role: 'member',
+    perm_dashboard: 'read',
+    perm_income: 'write',
+    perm_expenses: 'write',
+    perm_settings: 'write',
+  },
+  expenses_write: {
+    label: '지출 탭만 (읽기·쓰기)',
+    role: 'member',
+    perm_dashboard: 'none',
+    perm_income: 'none',
+    perm_expenses: 'write',
+    perm_settings: 'none',
+  },
+  expenses_read: {
+    label: '지출 탭만 (읽기 전용)',
+    role: 'member',
+    perm_dashboard: 'none',
+    perm_income: 'none',
+    perm_expenses: 'read',
+    perm_settings: 'none',
+  },
+  income_write: {
+    label: '수입·헌금 탭만 (읽기·쓰기)',
+    role: 'member',
+    perm_dashboard: 'none',
+    perm_income: 'write',
+    perm_expenses: 'none',
+    perm_settings: 'none',
+  },
+  admin: {
+    label: '관리자 (전체 + 팀 권한 관리)',
+    role: 'admin',
+    perm_dashboard: 'read',
+    perm_income: 'write',
+    perm_expenses: 'write',
+    perm_settings: 'write',
+  },
+};
+
 export const state = {
   user: null,
   member: null,
   authorized: false,
   loading: true,
-  syncStatus: 'CONNECTING', // SUBSCRIBED | CONNECTING | CHANNEL_ERROR | CLOSED
+  syncStatus: 'CONNECTING',
   lastSyncedAt: null,
+
+  // Workspace Settings
+  workspaceSettings: {
+    allow_open_signup: true,
+  },
 
   // UI Navigation
   activeTab: 'dashboard', // 'dashboard' | 'income' | 'expenses' | 'settings'
   selectedYear: DEFAULT_YEAR,
-  dashboardQuarter: 'all', // 'all' | 1 | 2 | 3 | 4
+  dashboardQuarter: 'all',
   incomeQuarter: 'all',
   incomeSearch: '',
-  selectedBatchId: null, // currently open offering sheet batch ID
+  selectedBatchId: null,
   expenseQuarter: 'all',
   expenseCategoryFilter: 'all',
   expenseSearch: '',
-  expandedExpenseMonths: {}, // { [monthNum]: true/false }
+  expandedExpenseMonths: {},
+
+  // Aggregated dashboard summary from RPC (used for dashboard-only / partial-access members)
+  dashboardSummary: null,
 
   // Data from Supabase
   offeringTypes: [],
@@ -48,9 +115,123 @@ export function notifyState() {
   });
 }
 
+// ---------- Permission Helpers ----------
+
+export function isAdmin(member = state.member) {
+  return member?.role === 'admin';
+}
+
+export function canReadTab(tab, member = state.member) {
+  if (!member) return false;
+  if (member.role === 'admin') return true;
+  if (tab === 'dashboard') return member.perm_dashboard === 'read';
+  if (tab === 'income') return member.perm_income === 'read' || member.perm_income === 'write';
+  if (tab === 'expenses') return member.perm_expenses === 'read' || member.perm_expenses === 'write';
+  if (tab === 'settings') return member.perm_settings === 'read' || member.perm_settings === 'write';
+  return false;
+}
+
+export function canWriteTab(tab, member = state.member) {
+  if (!member) return false;
+  if (member.role === 'admin') return true;
+  if (tab === 'income') return member.perm_income === 'write';
+  if (tab === 'expenses') return member.perm_expenses === 'write';
+  if (tab === 'settings') return member.perm_settings === 'write';
+  return false;
+}
+
+export function getAllowedTabs(member = state.member) {
+  return ['dashboard', 'income', 'expenses', 'settings'].filter(t => canReadTab(t, member));
+}
+
+export function ensureValidActiveTab() {
+  const allowed = getAllowedTabs();
+  if (allowed.length === 0) {
+    state.activeTab = 'none';
+  } else if (!allowed.includes(state.activeTab)) {
+    state.activeTab = allowed[0];
+    state.selectedBatchId = null;
+  }
+}
+
+export function detectPresetKey(member) {
+  if (!member) return 'custom';
+  if (member.role === 'admin') return 'admin';
+  for (const [key, p] of Object.entries(PERMISSION_PRESETS)) {
+    if (key === 'admin') continue;
+    if (
+      member.perm_dashboard === p.perm_dashboard &&
+      member.perm_income === p.perm_income &&
+      member.perm_expenses === p.perm_expenses &&
+      member.perm_settings === p.perm_settings
+    ) {
+      return key;
+    }
+  }
+  return 'custom';
+}
+
+export function getPermissionSummaryLabel(member = state.member) {
+  if (!member) return '권한 없음';
+  const presetKey = detectPresetKey(member);
+  if (presetKey !== 'custom') {
+    return PERMISSION_PRESETS[presetKey].label.replace(' (기본값)', '');
+  }
+  const parts = [];
+  if (member.perm_dashboard === 'read') parts.push('대시보드:읽기');
+  if (member.perm_income === 'write') parts.push('수입:쓰기');
+  else if (member.perm_income === 'read') parts.push('수입:읽기');
+  if (member.perm_expenses === 'write') parts.push('지출:쓰기');
+  else if (member.perm_expenses === 'read') parts.push('지출:읽기');
+  if (member.perm_settings === 'write') parts.push('설정:쓰기');
+  else if (member.perm_settings === 'read') parts.push('설정:읽기');
+  return parts.length ? parts.join(' · ') : '접근 불가';
+}
+
+// ---------- Data Loader (Permission-Gated) ----------
+
 export async function loadAllData() {
   const year = state.selectedYear;
+
+  // 1. Always refresh membership & workspace settings first (live permission updates!)
+  const [teamRes, wsRes] = await Promise.all([
+    supabase.from('finance_members').select('*').order('role').order('created_at'),
+    supabase.from('workspace_settings').select('*').eq('id', 1).maybeSingle(),
+  ]);
+
+  if (teamRes.error) throw teamRes.error;
+  state.teamMembers = teamRes.data || [];
+
+  // Locate current user's live member record
+  const userId = state.user?.id;
+  const userEmail = (state.user?.email || '').toLowerCase();
+  const freshSelf = state.teamMembers.find(
+    m => (userId && m.user_id === userId) || (userEmail && (m.email || '').toLowerCase() === userEmail)
+  );
+
+  if (!freshSelf) {
+    // Member was removed by Admin in real-time
+    state.member = null;
+    state.authorized = false;
+    state.loading = false;
+    notifyState();
+    return;
+  }
+
+  state.member = freshSelf;
+  if (wsRes.data) {
+    state.workspaceSettings = wsRes.data;
+  }
+  ensureValidActiveTab();
+
+  const canDash = canReadTab('dashboard');
+  const canInc = canReadTab('income');
+  const canExp = canReadTab('expenses');
+  const canSet = canReadTab('settings');
+
+  // 2. Fetch ONLY tables permitted by RLS for this member
   const [
+    dashSummaryRes,
     offeringTypesRes,
     donorsRes,
     incomeTagsRes,
@@ -58,22 +239,37 @@ export async function loadAllData() {
     expenseCatsRes,
     budgetsRes,
     expensesRes,
-    teamRes,
   ] = await Promise.all([
-    supabase.from('offering_types').select('*').order('sort_order').order('name'),
-    supabase.from('donors').select('*').order('name'),
-    supabase.from('income_tags').select('*').order('sort_order').order('code'),
-    supabase.from('income_batches').select('*').eq('fiscal_year', year).order('entry_date', { ascending: false }).order('id', { ascending: false }),
-    supabase.from('expense_categories').select('*').order('code').order('name'),
-    supabase.from('budgets').select('*').eq('fiscal_year', year),
-    supabase.from('expenses').select('*').eq('fiscal_year', year).order('expense_date', { ascending: false }).order('id', { ascending: false }),
-    supabase.from('finance_members').select('*').order('role').order('created_at'),
+    canDash
+      ? supabase.rpc('get_dashboard_summary', { p_year: year })
+      : Promise.resolve({ data: null, error: null }),
+    (canInc || canSet)
+      ? supabase.from('offering_types').select('*').order('sort_order').order('name')
+      : Promise.resolve({ data: [], error: null }),
+    (canInc || canSet)
+      ? supabase.from('donors').select('*').order('name')
+      : Promise.resolve({ data: [], error: null }),
+    (canInc || canSet)
+      ? supabase.from('income_tags').select('*').order('sort_order').order('code')
+      : Promise.resolve({ data: [], error: null }),
+    canInc
+      ? supabase.from('income_batches').select('*').eq('fiscal_year', year).order('entry_date', { ascending: false }).order('id', { ascending: false })
+      : Promise.resolve({ data: [], error: null }),
+    (canDash || canExp || canSet)
+      ? supabase.from('expense_categories').select('*').order('code').order('name')
+      : Promise.resolve({ data: [], error: null }),
+    (canDash || canExp || canSet)
+      ? supabase.from('budgets').select('*').eq('fiscal_year', year)
+      : Promise.resolve({ data: [], error: null }),
+    canExp
+      ? supabase.from('expenses').select('*').eq('fiscal_year', year).order('expense_date', { ascending: false }).order('id', { ascending: false })
+      : Promise.resolve({ data: [], error: null }),
   ]);
 
   const errors = [
-    offeringTypesRes.error, donorsRes.error, incomeTagsRes.error,
-    incomeBatchesRes.error, expenseCatsRes.error, budgetsRes.error,
-    expensesRes.error, teamRes.error,
+    dashSummaryRes.error, offeringTypesRes.error, donorsRes.error,
+    incomeTagsRes.error, incomeBatchesRes.error, expenseCatsRes.error,
+    budgetsRes.error, expensesRes.error,
   ].filter(Boolean);
 
   if (errors.length) {
@@ -81,6 +277,7 @@ export async function loadAllData() {
     throw errors[0];
   }
 
+  state.dashboardSummary = dashSummaryRes.data || null;
   state.offeringTypes = offeringTypesRes.data || [];
   state.donors = donorsRes.data || [];
   state.incomeTags = incomeTagsRes.data || [];
@@ -88,11 +285,9 @@ export async function loadAllData() {
   state.expenseCategories = expenseCatsRes.data || [];
   state.budgets = budgetsRes.data || [];
   state.expenses = expensesRes.data || [];
-  state.teamMembers = teamRes.data || [];
 
-  // Fetch child records scoped to loaded parent IDs for the fiscal year
-  const batchIds = state.incomeBatches.map(b => b.id);
-  const expenseIds = state.expenses.map(e => e.id);
+  const batchIds = canInc ? state.incomeBatches.map(b => b.id) : [];
+  const expenseIds = canExp ? state.expenses.map(e => e.id) : [];
 
   const [incomeItemsRes, expenseLinksRes] = await Promise.all([
     batchIds.length
@@ -109,7 +304,6 @@ export async function loadAllData() {
   state.incomeItems = incomeItemsRes.data || [];
   state.expenseLinks = expenseLinksRes.data || [];
 
-  // Ensure selectedBatchId still exists if set
   if (state.selectedBatchId && !state.incomeBatches.some(b => b.id === state.selectedBatchId)) {
     state.selectedBatchId = null;
   }
@@ -142,6 +336,20 @@ export function getBatchEffectiveTotal(batch) {
 }
 
 export function getMonthlyFinanceFlow() {
+  // Prefer RPC summary if dashboard is accessible and either raw income or raw expenses is not loaded
+  if (state.dashboardSummary && (!canReadTab('income') || !canReadTab('expenses'))) {
+    const byMonth = new Map((state.dashboardSummary.monthly || []).map(r => [Number(r.month), r]));
+    let runningNet = 0;
+    return MONTHS.map(m => {
+      const row = byMonth.get(m.num) || { income: 0, expenses: 0 };
+      const income = round2(row.income || 0);
+      const expenses = round2(row.expenses || 0);
+      const net = round2(income - expenses);
+      runningNet = round2(runningNet + net);
+      return { ...m, income, expenses, net, cumulativeNet: runningNet };
+    });
+  }
+
   const monthlyIncome = Array(12).fill(0);
   const monthlyExpenses = Array(12).fill(0);
 
@@ -165,13 +373,7 @@ export function getMonthlyFinanceFlow() {
     const expenses = round2(monthlyExpenses[idx]);
     const net = round2(income - expenses);
     runningNet = round2(runningNet + net);
-    return {
-      ...m,
-      income,
-      expenses,
-      net,
-      cumulativeNet: runningNet,
-    };
+    return { ...m, income, expenses, net, cumulativeNet: runningNet };
   });
 }
 
@@ -180,16 +382,28 @@ export function getTotals() {
   const totalIncome = round2(flow.reduce((s, m) => s + m.income, 0));
   const totalExpenses = round2(flow.reduce((s, m) => s + m.expenses, 0));
   const netSaving = round2(totalIncome - totalExpenses);
-  return { totalIncome, totalExpenses, netSaving };
+  const incomeBatchCount = canReadTab('income')
+    ? state.incomeBatches.length
+    : Number(state.dashboardSummary?.income_batch_count || 0);
+  const expenseCount = canReadTab('expenses')
+    ? state.expenses.length
+    : Number(state.dashboardSummary?.expense_count || 0);
+  return { totalIncome, totalExpenses, netSaving, incomeBatchCount, expenseCount };
 }
 
-/**
- * Computes actual spending per expense category.
- * If an expense has multiple selected categories, its amount is split equally
- * across the selected categories (unless allocated_amount is explicitly set),
- * ensuring category totals sum cleanly to total expenses.
- */
 export function getCategorySpendingMap() {
+  // If user can't read raw expenses but has dashboard summary RPC, use aggregated category_spend
+  if (!canReadTab('expenses') && state.dashboardSummary?.category_spend) {
+    const spendMap = new Map();
+    for (const [k, v] of Object.entries(state.dashboardSummary.category_spend)) {
+      spendMap.set(Number(k), round2(v));
+    }
+    const sumAllocated = Array.from(spendMap.values()).reduce((s, v) => s + v, 0);
+    const totalExp = Number(state.dashboardSummary.total_expenses || 0);
+    const uncategorized = Math.max(0, round2(totalExp - sumAllocated));
+    return { spendMap, uncategorized };
+  }
+
   const spendMap = new Map();
   const linksByExpense = new Map();
 
@@ -216,10 +430,6 @@ export function getCategorySpendingMap() {
   return { spendMap, uncategorized: round2(uncategorized) };
 }
 
-/**
- * Returns budget progress rows for every category that has a budget OR spending.
- * Warning triggers when remaining <= 10% of annual_budget (i.e. usedPct >= 90%).
- */
 export function getBudgetSummary() {
   const { spendMap } = getCategorySpendingMap();
   const budgetByCat = new Map(state.budgets.map(b => [b.category_id, b]));
@@ -240,7 +450,7 @@ export function getBudgetSummary() {
         if (spent > annualBudget) {
           status = 'over';
         } else if (usedPct >= thresholdPct || remainingPct <= (100 - thresholdPct)) {
-          status = 'warning'; // Remaining <= 10% (diff <= 10% of budget)
+          status = 'warning';
         } else {
           status = 'ok';
         }
@@ -261,7 +471,9 @@ export function getBudgetSummary() {
 
   const totalBudget = round2(rows.reduce((s, r) => s + r.annualBudget, 0));
   const totalBudgetedSpent = round2(rows.filter(r => r.annualBudget > 0).reduce((s, r) => s + r.spent, 0));
-  const totalExpensesAll = round2(state.expenses.reduce((s, e) => s + Number(e.amount || 0), 0));
+  const totalExpensesAll = canReadTab('expenses')
+    ? round2(state.expenses.reduce((s, e) => s + Number(e.amount || 0), 0))
+    : round2(state.dashboardSummary?.total_expenses || 0);
   const overallRemaining = round2(totalBudget - totalExpensesAll);
   const overallUsedPct = totalBudget > 0 ? round2((totalExpensesAll / totalBudget) * 100) : 0;
   const overallStatus = totalBudget <= 0
@@ -287,6 +499,10 @@ export function getBudgetSummary() {
 }
 
 export function getIncomeBreakdown() {
+  if (!canReadTab('income') && state.dashboardSummary?.income_breakdown) {
+    return state.dashboardSummary.income_breakdown;
+  }
+
   const typeMap = new Map(state.offeringTypes.map(t => [t.id, t]));
   const tagMap = new Map(state.incomeTags.map(t => [t.id, t]));
   const totals = new Map();
@@ -319,6 +535,10 @@ export function getIncomeBreakdown() {
 }
 
 export function getExpenseBreakdown() {
+  if (!canReadTab('expenses') && state.dashboardSummary?.expense_breakdown) {
+    return state.dashboardSummary.expense_breakdown;
+  }
+
   const { spendMap, uncategorized } = getCategorySpendingMap();
   const catMap = new Map(state.expenseCategories.map(c => [c.id, c]));
   const list = [];
@@ -569,13 +789,26 @@ export async function createIncomeTag({ code, name, color }) {
   return data;
 }
 
-export async function inviteTeamMember({ email, display_name, role = 'member' }) {
+export async function inviteTeamMember({
+  email,
+  display_name,
+  role = 'member',
+  perm_dashboard = 'read',
+  perm_income = 'none',
+  perm_expenses = 'none',
+  perm_settings = 'none',
+}) {
+  const isAdm = role === 'admin';
   const { data, error } = await supabase
     .from('finance_members')
     .insert({
       email: email.trim().toLowerCase(),
       display_name: display_name?.trim() || null,
       role,
+      perm_dashboard: isAdm ? 'read' : perm_dashboard,
+      perm_income: isAdm ? 'write' : perm_income,
+      perm_expenses: isAdm ? 'write' : perm_expenses,
+      perm_settings: isAdm ? 'write' : perm_settings,
     })
     .select()
     .single();
@@ -584,8 +817,39 @@ export async function inviteTeamMember({ email, display_name, role = 'member' })
   return data;
 }
 
+export async function updateTeamMemberPermissions(id, {
+  role,
+  perm_dashboard,
+  perm_income,
+  perm_expenses,
+  perm_settings,
+}) {
+  const isAdm = role === 'admin';
+  const { error } = await supabase
+    .from('finance_members')
+    .update({
+      role,
+      perm_dashboard: isAdm ? 'read' : perm_dashboard,
+      perm_income: isAdm ? 'write' : perm_income,
+      perm_expenses: isAdm ? 'write' : perm_expenses,
+      perm_settings: isAdm ? 'write' : perm_settings,
+    })
+    .eq('id', id);
+  if (error) throw error;
+  await loadAllData();
+}
+
 export async function removeTeamMember(id) {
   const { error } = await supabase.from('finance_members').delete().eq('id', id);
+  if (error) throw error;
+  await loadAllData();
+}
+
+export async function updateWorkspaceSettings(patch) {
+  const { error } = await supabase
+    .from('workspace_settings')
+    .update({ ...patch, updated_at: new Date().toISOString() })
+    .eq('id', 1);
   if (error) throw error;
   await loadAllData();
 }

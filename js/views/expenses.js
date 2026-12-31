@@ -1,5 +1,6 @@
 import {
   state,
+  canWriteTab,
   notifyState,
   getExpenseCategoriesForExpense,
   getBudgetSummary,
@@ -25,6 +26,7 @@ import {
 } from '../utils.js';
 
 export function renderExpensesView(container) {
+  const canWrite = canWriteTab('expenses');
   const filtered = state.expenses.filter(exp => {
     const mNum = exp.expense_month || Number((exp.expense_date || '').split('-')[1]) || 1;
     if (state.expenseQuarter !== 'all' && getQuarter(mNum) !== Number(state.expenseQuarter)) {
@@ -83,8 +85,9 @@ export function renderExpensesView(container) {
           <input type="search" id="expense-search" class="search-input" placeholder="지출 내용 또는 코드 검색..." value="${escapeHtml(state.expenseSearch)}" />
         </div>
         <div class="toolbar-right">
+          ${!canWrite ? '<span class="badge badge-neutral">👁️ 읽기 전용</span>' : ''}
           <div class="toolbar-total">합계 <strong class="text-rose">${formatGBP(totalFiltered)}</strong></div>
-          <button id="btn-new-expense" class="btn btn-primary">+ 지출 입력</button>
+          ${canWrite ? '<button id="btn-new-expense" class="btn btn-primary">+ 지출 입력</button>' : ''}
         </div>
       </div>
 
@@ -93,7 +96,7 @@ export function renderExpensesView(container) {
           <div class="empty-icon">🧾</div>
           <h3>${state.selectedYear}년 지출 내역이 없습니다</h3>
           <p>지출 항목, 금액, 코드별 태그(다중 선택 가능), 지출 일자를 입력하면 예산 사용률과 월별 지출이 실시간으로 자동 집계됩니다.</p>
-          <button id="btn-new-expense-empty" class="btn btn-primary">+ 첫 지출 등록하기</button>
+          ${canWrite ? '<button id="btn-new-expense-empty" class="btn btn-primary">+ 첫 지출 등록하기</button>' : ''}
         </div>
       ` : `
         <div class="accordion-stack">
@@ -126,7 +129,7 @@ export function renderExpensesView(container) {
                           <th class="text-right">Amount</th>
                           <th>Tags (코드 항목)</th>
                           <th>Date (지출 일자)</th>
-                          <th class="text-right" style="width:96px;">관리</th>
+                          ${canWrite ? '<th class="text-right" style="width:96px;">관리</th>' : ''}
                         </tr>
                       </thead>
                       <tbody>
@@ -152,10 +155,12 @@ export function renderExpensesView(container) {
                                 </div>
                               </td>
                               <td class="nowrap">${formatDateDisplay(exp.expense_date)}</td>
-                              <td class="text-right nowrap">
-                                <button class="btn-icon-sm" data-edit-exp="${exp.id}">수정</button>
-                                <button class="btn-icon-sm text-rose" data-del-exp="${exp.id}">삭제</button>
-                              </td>
+                              ${canWrite ? `
+                                <td class="text-right nowrap">
+                                  <button class="btn-icon-sm" data-edit-exp="${exp.id}">수정</button>
+                                  <button class="btn-icon-sm text-rose" data-del-exp="${exp.id}">삭제</button>
+                                </td>
+                              ` : ''}
                             </tr>
                           `;
                         }).join('')}

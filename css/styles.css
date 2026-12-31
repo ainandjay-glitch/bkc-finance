@@ -1408,3 +1408,190 @@ button, input, select, textarea {
   #toast-container { left: 12px; right: 12px; top: 68px; }
   .toast { max-width: none; }
 }
+
+/* Granular Member Permissions UI */
+.perm-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1d4ed8;
+  font-size: 0.75rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.month-card-static { cursor: default; }
+.month-card-static:hover { transform: none; box-shadow: none; border-color: var(--border); }
+
+.policy-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 13px 15px;
+  border-radius: var(--radius-md);
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  margin-bottom: 16px;
+}
+.policy-title {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--text);
+}
+.policy-sub {
+  font-size: 0.79rem;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+.switch-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.84rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.switch-label input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+
+.invite-box {
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  background: #fcfcfd;
+  border: 1px dashed var(--border-strong);
+  margin-bottom: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.invite-box-title {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+.invite-top-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.invite-top-row input,
+.invite-top-row select {
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  font-size: 0.86rem;
+  min-width: 130px;
+}
+
+.perm-grid-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.perm-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.perm-cell label {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+.perm-cell select {
+  height: 34px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--surface);
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+.perm-cell select:disabled {
+  background: #f1f5f9;
+  color: var(--text-muted);
+  cursor: not-allowed;
+}
+
+.member-cards-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.member-perm-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 14px 16px;
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.member-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.member-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.badge-perm {
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+.member-perm-controls {
+  padding-top: 10px;
+  border-top: 1px solid #f1f5f9;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.perm-preset-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.perm-preset-row label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+.member-preset-select {
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--surface);
+  font-size: 0.83rem;
+  font-weight: 600;
+  min-width: 220px;
+}
+
+@media (max-width: 720px) {
+  .perm-grid-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .invite-top-row input,
+  .invite-top-row select,
+  .invite-top-row button {
+    width: 100%;
+    flex: none !important;
+  }
+}
