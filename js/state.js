@@ -1,6 +1,8 @@
 import { supabase } from './supabaseClient.js';
 import { DEFAULT_YEAR } from './config.js';
-import { MONTHS } from './utils.js';
+import { MONTHS, formatGBPShort, tagLabel } from './utils.js';
+
+export const MAX_UNDO_STEPS = 10;
 
 export const PERMISSION_PRESETS = {
   dashboard_only: {
@@ -75,21 +77,25 @@ export const state = {
   },
 
   // UI Navigation
-  activeTab: 'dashboard', // 'dashboard' | 'income' | 'expenses' | 'settings'
+  activeTab: 'dashboard',
   selectedYear: DEFAULT_YEAR,
   dashboardQuarter: 'all',
   incomeQuarter: 'all',
   incomeSearch: '',
-  incomeBatchSort: 'date_asc', // 'date_asc' | 'date_desc'
+  incomeBatchSort: 'date_asc',
   selectedBatchId: null,
-  incomeItemSort: 'type_grouped', // 'type_grouped' | 'entered' | 'amount_desc'
+  incomeItemSort: 'type_grouped',
   expenseQuarter: 'all',
   expenseCategoryFilter: 'all',
   expenseSearch: '',
-  expenseSort: 'date_asc', // 'date_asc' | 'date_desc'
+  expenseSort: 'date_asc',
   expandedExpenseMonths: {},
+  logFilter: 'members', // 'members' (non-admin writers) | 'all'
 
-  // Aggregated dashboard summary from RPC (used for dashboard-only / partial-access members)
+  // Up to 10-step Undo Stack (local session + synced with activity_logs)
+  undoStack: [],
+
+  // Aggregated dashboard summary from RPC
   dashboardSummary: null,
 
   // Data from Supabase
@@ -102,6 +108,7 @@ export const state = {
   expenses: [],
   expenseLinks: [],
   teamMembers: [],
+  activityLogs: [],
 };
 
 const listeners = new Set();
@@ -117,7 +124,16 @@ export function notifyState() {
   });
 }
 
-// ---------- Permission Helpers ----------
+// ---------- Member Display Name & Permission Helpers ----------
+
+export function getMemberDisplayName(member = state.member, user = state.user) {
+  const fromMember = (member?.display_name || '').trim();
+  if (fromMember) return fromMember;
+  const fromMeta = (user?.user_metadata?.display_name || '').trim();
+  if (fromMeta) return fromMeta;
+  const email = member?.email || user?.email || '';
+  return email ? email.split('@')[0] : '사용자';
+}
 
 export function isAdmin(member = state.member) {
   return member?.role === 'admin';
@@ -140,6 +156,10 @@ export function canWriteTab(tab, member = state.member) {
   if (tab === 'expenses') return member.perm_expenses === 'write';
   if (tab === 'settings') return member.perm_settings === 'write';
   return false;
+}
+
+export function canWriteAnything(member = state.member) {
+  return isAdmin(member) || canWriteTab('income', member) || canWriteTab('expenses', member) || canWriteTab('settings', member);
 }
 
 export function getAllowedTabs(member = state.member) {
@@ -190,12 +210,407 @@ export function getPermissionSummaryLabel(member = state.member) {
   return parts.length ? parts.join(' · ') : '접근 불가';
 }
 
+// ---------- Undo Stack Persistence & Audit Log Helpers ----------
+
+function undoStorageKey() {
+  return `bkc_finance_undo_${state.user?.id || 'anon'}`;
+}
+
+export function hydrateUndoStack() {
+  try {
+    const raw = sessionStorage.getItem(undoStorageKey());
+    if (!raw) {
+      state.undoStack = [];
+      return;
+    }
+    const parsed = JSON.parse(raw);
+    state.undoStack = Array.isArray(parsed) ? parsed.slice(0, MAX_UNDO_STEPS) : [];
+  } catch {
+    state.undoStack = [];
+  }
+}
+
+function persistUndoStack() {
+  try {
+    sessionStorage.setItem(undoStorageKey(), JSON.stringify(state.undoStack.slice(0, MAX_UNDO_STEPS)));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+function pushUndoEntry(entry) {
+  state.undoStack = [entry, ...state.undoStack].slice(0, MAX_UNDO_STEPS);
+  persistUndoStack();
+}
+
+export function getAvailableUndoList() {
+  // Prefer local session stack; also fallback to user's own recent undoable DB logs if session stack is empty
+  if (state.undoStack.length > 0) {
+    return state.undoStack.slice(0, MAX_UNDO_STEPS);
+  }
+  const uid = state.user?.id;
+  if (!uid) return [];
+  return state.activityLogs
+    .filter(l => l.actor_user_id === uid && !l.is_undone && l.action !== 'undo' && isLogUndoable(l))
+    .slice(0, MAX_UNDO_STEPS)
+    .map(l => ({
+      logId: l.id,
+      action: l.action,
+      entity_type: l.entity_type,
+      entity_id: l.entity_id,
+      summary: l.summary,
+      before_data: l.before_data,
+      after_data: l.after_data,
+      created_at: l.created_at,
+    }));
+}
+
+export function isLogUndoable(log) {
+  if (!log || log.is_undone || log.action === 'undo') return false;
+  const supported = new Set([
+    'income_batch',
+    'income_item',
+    'expense',
+    'budget',
+    'expense_category',
+    'offering_type',
+    'donor',
+  ]);
+  return supported.has(log.entity_type);
+}
+
+async function recordAuditAndUndo({ action, entity_type, entity_id = null, summary, before_data = null, after_data = null, undoable = true }) {
+  const actorName = getMemberDisplayName();
+  const actorEmail = state.member?.email || state.user?.email || '';
+  const actorRole = state.member?.role === 'admin' ? 'admin' : 'member';
+  const actorUid = state.user?.id || null;
+
+  let logId = null;
+  if (actorUid) {
+    try {
+      const { data, error } = await supabase
+        .from('activity_logs')
+        .insert({
+          actor_user_id: actorUid,
+          actor_email: actorEmail,
+          actor_name: actorName,
+          actor_role: actorRole,
+          action,
+          entity_type,
+          entity_id: entity_id != null ? String(entity_id) : null,
+          summary,
+          before_data,
+          after_data,
+        })
+        .select('id, created_at')
+        .single();
+      if (!error && data) {
+        logId = data.id;
+      }
+    } catch (err) {
+      console.error('Failed to write activity log:', err);
+    }
+  }
+
+  if (undoable) {
+    pushUndoEntry({
+      logId,
+      action,
+      entity_type,
+      entity_id: entity_id != null ? String(entity_id) : null,
+      summary,
+      before_data,
+      after_data,
+      created_at: new Date().toISOString(),
+    });
+  }
+}
+
+async function executeReverseOperation(entry) {
+  const { action, entity_type, before_data, after_data } = entry;
+
+  if (entity_type === 'income_batch') {
+    if (action === 'create' && after_data?.id) {
+      const { error } = await supabase.from('income_batches').delete().eq('id', after_data.id);
+      if (error) throw error;
+    } else if (action === 'update' && before_data?.id) {
+      const { error } = await supabase
+        .from('income_batches')
+        .update({
+          title: before_data.title,
+          entry_date: before_data.entry_date,
+          manual_amount: before_data.manual_amount,
+          notes: before_data.notes,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', before_data.id);
+      if (error) throw error;
+    } else if (action === 'delete' && before_data?.batch) {
+      const b = before_data.batch;
+      const { data: restored, error } = await supabase
+        .from('income_batches')
+        .insert({
+          title: b.title,
+          entry_date: b.entry_date,
+          manual_amount: b.manual_amount,
+          notes: b.notes,
+          created_by: b.created_by || state.user?.id || null,
+        })
+        .select()
+        .single();
+      if (error) throw error;
+      if (before_data.items?.length) {
+        const restoredItems = before_data.items.map(it => ({
+          batch_id: restored.id,
+          offering_type_id: it.offering_type_id,
+          donor_id: it.donor_id,
+          amount: it.amount,
+          memo: it.memo,
+          sort_order: it.sort_order || 0,
+        }));
+        const { error: itemErr } = await supabase.from('income_items').insert(restoredItems);
+        if (itemErr) throw itemErr;
+      }
+    }
+    return;
+  }
+
+  if (entity_type === 'income_item') {
+    if (action === 'create' && after_data?.id) {
+      const { error } = await supabase.from('income_items').delete().eq('id', after_data.id);
+      if (error) throw error;
+    } else if (action === 'update' && before_data?.id) {
+      const { error } = await supabase
+        .from('income_items')
+        .update({
+          offering_type_id: before_data.offering_type_id,
+          donor_id: before_data.donor_id,
+          amount: before_data.amount,
+          memo: before_data.memo,
+        })
+        .eq('id', before_data.id);
+      if (error) throw error;
+    } else if (action === 'delete' && before_data) {
+      const { error } = await supabase.from('income_items').insert({
+        batch_id: before_data.batch_id,
+        offering_type_id: before_data.offering_type_id,
+        donor_id: before_data.donor_id,
+        amount: before_data.amount,
+        memo: before_data.memo,
+        sort_order: before_data.sort_order || 0,
+      });
+      if (error) throw error;
+    }
+    return;
+  }
+
+  if (entity_type === 'expense') {
+    if (action === 'create' && after_data?.id) {
+      const { error } = await supabase.from('expenses').delete().eq('id', after_data.id);
+      if (error) throw error;
+    } else if (action === 'update' && before_data?.expense?.id) {
+      const e = before_data.expense;
+      const { error } = await supabase
+        .from('expenses')
+        .update({
+          source: e.source,
+          amount: e.amount,
+          expense_date: e.expense_date,
+          notes: e.notes,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', e.id);
+      if (error) throw error;
+      const { error: delErr } = await supabase.from('expense_category_links').delete().eq('expense_id', e.id);
+      if (delErr) throw delErr;
+      if (before_data.category_ids?.length) {
+        const { error: insErr } = await supabase
+          .from('expense_category_links')
+          .insert(before_data.category_ids.map(cid => ({ expense_id: e.id, category_id: cid })));
+        if (insErr) throw insErr;
+      }
+    } else if (action === 'delete' && before_data?.expense) {
+      const e = before_data.expense;
+      const { data: restored, error } = await supabase
+        .from('expenses')
+        .insert({
+          source: e.source,
+          amount: e.amount,
+          expense_date: e.expense_date,
+          notes: e.notes,
+          created_by: e.created_by || state.user?.id || null,
+        })
+        .select()
+        .single();
+      if (error) throw error;
+      if (before_data.category_ids?.length) {
+        const { error: insErr } = await supabase
+          .from('expense_category_links')
+          .insert(before_data.category_ids.map(cid => ({ expense_id: restored.id, category_id: cid })));
+        if (insErr) throw insErr;
+      }
+    }
+    return;
+  }
+
+  if (entity_type === 'budget') {
+    if (Array.isArray(before_data?.rows) && before_data.rows.length > 0) {
+      const now = new Date().toISOString();
+      const payload = before_data.rows.map(r => ({
+        fiscal_year: Number(r.fiscal_year),
+        category_id: Number(r.category_id),
+        annual_budget: Number(r.annual_budget || 0),
+        warning_threshold_pct: Number(r.warning_threshold_pct || 90),
+        updated_at: now,
+      }));
+      const { error } = await supabase
+        .from('budgets')
+        .upsert(payload, { onConflict: 'fiscal_year,category_id' });
+      if (error) throw error;
+    }
+    return;
+  }
+
+  if (entity_type === 'expense_category') {
+    if (action === 'create' && after_data?.id) {
+      const { error } = await supabase.from('expense_categories').delete().eq('id', after_data.id);
+      if (error) throw error;
+    } else if (action === 'delete' && before_data) {
+      const { error } = await supabase.from('expense_categories').insert({
+        code: before_data.code,
+        name: before_data.name,
+        color: before_data.color || '#6366f1',
+        sort_order: before_data.sort_order || 0,
+      });
+      if (error) throw error;
+    }
+    return;
+  }
+
+  if (entity_type === 'offering_type') {
+    if (action === 'create' && after_data?.id) {
+      const { error } = await supabase.from('offering_types').delete().eq('id', after_data.id);
+      if (error) throw error;
+    } else if (action === 'delete' && before_data) {
+      const { error } = await supabase.from('offering_types').insert({
+        name: before_data.name,
+        color: before_data.color || '#e11d48',
+        payment_method: before_data.payment_method || 'deposit',
+        sort_order: before_data.sort_order || 0,
+      });
+      if (error) throw error;
+    }
+    return;
+  }
+
+  if (entity_type === 'donor') {
+    if (action === 'create' && after_data?.id) {
+      const { error } = await supabase.from('donors').delete().eq('id', after_data.id);
+      if (error) throw error;
+    } else if (action === 'create' && Array.isArray(after_data?.bulk_names)) {
+      const { error } = await supabase.from('donors').delete().in('name', after_data.bulk_names);
+      if (error) throw error;
+    } else if (action === 'delete' && before_data) {
+      const { error } = await supabase.from('donors').insert({
+        name: before_data.name,
+        note: before_data.note || null,
+      });
+      if (error) throw error;
+    }
+  }
+}
+
+export async function undoLastActions(steps = 1) {
+  const list = getAvailableUndoList();
+  if (list.length === 0) return [];
+  const count = Math.min(Math.max(1, Number(steps)), Math.min(list.length, MAX_UNDO_STEPS));
+  const undoneSummaries = [];
+
+  for (let i = 0; i < count; i++) {
+    const target = list[i];
+    await executeReverseOperation(target);
+
+    // Mark DB log as undone + record undo audit entry
+    const actorName = getMemberDisplayName();
+    if (target.logId) {
+      await supabase
+        .from('activity_logs')
+        .update({
+          is_undone: true,
+          undone_at: new Date().toISOString(),
+          undone_by_name: actorName,
+        })
+        .eq('id', target.logId);
+    }
+
+    await recordAuditAndUndo({
+      action: 'undo',
+      entity_type: target.entity_type,
+      entity_id: target.entity_id,
+      summary: `실행 취소: ${target.summary}`,
+      undoable: false,
+    });
+
+    // Remove from local stack
+    state.undoStack = state.undoStack.filter(u =>
+      target.logId ? u.logId !== target.logId : u !== target
+    );
+    persistUndoStack();
+    undoneSummaries.push(target.summary);
+  }
+
+  await loadAllData();
+  return undoneSummaries;
+}
+
+export async function undoActivityLogById(logId) {
+  const log = state.activityLogs.find(l => l.id === Number(logId));
+  if (!log || !isLogUndoable(log)) {
+    throw new Error('이 작업은 되돌릴 수 없거나 이미 취소되었습니다.');
+  }
+
+  const entry = {
+    logId: log.id,
+    action: log.action,
+    entity_type: log.entity_type,
+    entity_id: log.entity_id,
+    summary: log.summary,
+    before_data: log.before_data,
+    after_data: log.after_data,
+  };
+
+  await executeReverseOperation(entry);
+
+  const actorName = getMemberDisplayName();
+  await supabase
+    .from('activity_logs')
+    .update({
+      is_undone: true,
+      undone_at: new Date().toISOString(),
+      undone_by_name: actorName,
+    })
+    .eq('id', log.id);
+
+  await recordAuditAndUndo({
+    action: 'undo',
+    entity_type: log.entity_type,
+    entity_id: log.entity_id,
+    summary: `실행 취소 (${log.actor_name}): ${log.summary}`,
+    undoable: false,
+  });
+
+  state.undoStack = state.undoStack.filter(u => u.logId !== log.id);
+  persistUndoStack();
+
+  await loadAllData();
+  return log.summary;
+}
+
 // ---------- Data Loader (Permission-Gated) ----------
 
 export async function loadAllData() {
   const year = state.selectedYear;
 
-  // 1. Always refresh membership & workspace settings first (live permission updates!)
   const [teamRes, wsRes] = await Promise.all([
     supabase.from('finance_members').select('*').order('role').order('created_at'),
     supabase.from('workspace_settings').select('*').eq('id', 1).maybeSingle(),
@@ -204,7 +619,6 @@ export async function loadAllData() {
   if (teamRes.error) throw teamRes.error;
   state.teamMembers = teamRes.data || [];
 
-  // Locate current user's live member record
   const userId = state.user?.id;
   const userEmail = (state.user?.email || '').toLowerCase();
   const freshSelf = state.teamMembers.find(
@@ -212,7 +626,6 @@ export async function loadAllData() {
   );
 
   if (!freshSelf) {
-    // Member was removed by Admin in real-time
     state.member = null;
     state.authorized = false;
     state.loading = false;
@@ -230,8 +643,8 @@ export async function loadAllData() {
   const canInc = canReadTab('income');
   const canExp = canReadTab('expenses');
   const canSet = canReadTab('settings');
+  const canLogs = isAdmin() || canSet || canWriteAnything();
 
-  // 2. Fetch ONLY tables permitted by RLS for this member
   const [
     dashSummaryRes,
     offeringTypesRes,
@@ -240,6 +653,7 @@ export async function loadAllData() {
     expenseCatsRes,
     budgetsRes,
     expensesRes,
+    logsRes,
   ] = await Promise.all([
     canDash
       ? supabase.rpc('get_dashboard_summary', { p_year: year })
@@ -262,12 +676,15 @@ export async function loadAllData() {
     canExp
       ? supabase.from('expenses').select('*').eq('fiscal_year', year).order('expense_date', { ascending: false }).order('id', { ascending: false })
       : Promise.resolve({ data: [], error: null }),
+    canLogs
+      ? supabase.from('activity_logs').select('*').order('created_at', { ascending: false }).limit(100)
+      : Promise.resolve({ data: [], error: null }),
   ]);
 
   const errors = [
     dashSummaryRes.error, offeringTypesRes.error, donorsRes.error,
     incomeBatchesRes.error, expenseCatsRes.error,
-    budgetsRes.error, expensesRes.error,
+    budgetsRes.error, expensesRes.error, logsRes.error,
   ].filter(Boolean);
 
   if (errors.length) {
@@ -282,6 +699,7 @@ export async function loadAllData() {
   state.expenseCategories = expenseCatsRes.data || [];
   state.budgets = budgetsRes.data || [];
   state.expenses = expensesRes.data || [];
+  state.activityLogs = logsRes.data || [];
 
   const batchIds = canInc ? state.incomeBatches.map(b => b.id) : [];
   const expenseIds = canExp ? state.expenses.map(e => e.id) : [];
@@ -374,7 +792,6 @@ export function getBatchMethodBreakdown(batch) {
 }
 
 export function getMonthlyFinanceFlow() {
-  // Prefer RPC summary if dashboard is accessible and either raw income or raw expenses is not loaded
   if (state.dashboardSummary && (!canReadTab('income') || !canReadTab('expenses'))) {
     const byMonth = new Map((state.dashboardSummary.monthly || []).map(r => [Number(r.month), r]));
     let runningNet = 0;
@@ -453,7 +870,6 @@ export function getTotals() {
 }
 
 export function getCategorySpendingMap() {
-  // If user can't read raw expenses but has dashboard summary RPC, use aggregated category_spend
   if (!canReadTab('expenses') && state.dashboardSummary?.category_spend) {
     const spendMap = new Map();
     for (const [k, v] of Object.entries(state.dashboardSummary.category_spend)) {
@@ -621,7 +1037,7 @@ export function round2(n) {
   return Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 }
 
-// ---------- CRUD Mutations ----------
+// ---------- CRUD Mutations (with Audit Logging & 10-Step Undo Snapshots) ----------
 
 export async function createIncomeBatch({ title, entry_date, tag_id, manual_amount, notes }) {
   const { data, error } = await supabase
@@ -637,23 +1053,54 @@ export async function createIncomeBatch({ title, entry_date, tag_id, manual_amou
     .select()
     .single();
   if (error) throw error;
+
+  await recordAuditAndUndo({
+    action: 'create',
+    entity_type: 'income_batch',
+    entity_id: data.id,
+    summary: `수입 시트 생성: "${data.title}" (${data.entry_date}${data.manual_amount ? `, ${formatGBPShort(data.manual_amount)}` : ''})`,
+    after_data: data,
+  });
+
   await loadAllData();
   return data;
 }
 
 export async function updateIncomeBatch(id, patch) {
+  const prev = state.incomeBatches.find(b => b.id === id);
   const { error } = await supabase
     .from('income_batches')
     .update({ ...patch, updated_at: new Date().toISOString() })
     .eq('id', id);
   if (error) throw error;
+
+  await recordAuditAndUndo({
+    action: 'update',
+    entity_type: 'income_batch',
+    entity_id: id,
+    summary: `수입 시트 수정: "${prev?.title || id}" → "${patch.title || prev?.title}" (${patch.entry_date || prev?.entry_date})`,
+    before_data: prev || null,
+    after_data: { ...(prev || {}), ...patch },
+  });
+
   await loadAllData();
 }
 
 export async function deleteIncomeBatch(id) {
+  const prev = state.incomeBatches.find(b => b.id === id);
+  const prevItems = getItemsForBatch(id);
   const { error } = await supabase.from('income_batches').delete().eq('id', id);
   if (error) throw error;
   if (state.selectedBatchId === id) state.selectedBatchId = null;
+
+  await recordAuditAndUndo({
+    action: 'delete',
+    entity_type: 'income_batch',
+    entity_id: id,
+    summary: `수입 시트 삭제: "${prev?.title || id}" (${prev?.entry_date || ''}, ${formatGBPShort(prev?.total_amount || 0)}, ${prevItems.length}건)`,
+    before_data: { batch: prev, items: prevItems },
+  });
+
   await loadAllData();
 }
 
@@ -670,22 +1117,64 @@ export async function addIncomeItem({ batch_id, offering_type_id, donor_id, amou
     .select()
     .single();
   if (error) throw error;
+
+  const batch = state.incomeBatches.find(b => b.id === batch_id);
+  const ot = state.offeringTypes.find(t => t.id === offering_type_id);
+  const dn = state.donors.find(d => d.id === donor_id);
+
+  await recordAuditAndUndo({
+    action: 'create',
+    entity_type: 'income_item',
+    entity_id: data.id,
+    summary: `헌금 추가 (${batch?.title || ''}): ${ot?.name || '헌금'} · ${dn?.name || '-'} · ${formatGBPShort(amount)}`,
+    after_data: data,
+  });
+
   await loadAllData();
   return data;
 }
 
 export async function updateIncomeItem(id, patch) {
+  const prev = state.incomeItems.find(i => i.id === id);
   const { error } = await supabase
     .from('income_items')
     .update(patch)
     .eq('id', id);
   if (error) throw error;
+
+  const batch = state.incomeBatches.find(b => b.id === prev?.batch_id);
+  const ot = state.offeringTypes.find(t => t.id === (patch.offering_type_id ?? prev?.offering_type_id));
+  const dn = state.donors.find(d => d.id === (patch.donor_id ?? prev?.donor_id));
+
+  await recordAuditAndUndo({
+    action: 'update',
+    entity_type: 'income_item',
+    entity_id: id,
+    summary: `헌금 수정 (${batch?.title || ''}): ${ot?.name || ''} · ${dn?.name || ''} (${formatGBPShort(prev?.amount || 0)} → ${formatGBPShort(patch.amount ?? prev?.amount ?? 0)})`,
+    before_data: prev || null,
+    after_data: { ...(prev || {}), ...patch },
+  });
+
   await loadAllData();
 }
 
 export async function deleteIncomeItem(id) {
+  const prev = state.incomeItems.find(i => i.id === id);
   const { error } = await supabase.from('income_items').delete().eq('id', id);
   if (error) throw error;
+
+  const batch = state.incomeBatches.find(b => b.id === prev?.batch_id);
+  const ot = state.offeringTypes.find(t => t.id === prev?.offering_type_id);
+  const dn = state.donors.find(d => d.id === prev?.donor_id);
+
+  await recordAuditAndUndo({
+    action: 'delete',
+    entity_type: 'income_item',
+    entity_id: id,
+    summary: `헌금 삭제 (${batch?.title || ''}): ${ot?.name || ''} · ${dn?.name || ''} · ${formatGBPShort(prev?.amount || 0)}`,
+    before_data: prev || null,
+  });
+
   await loadAllData();
 }
 
@@ -712,11 +1201,28 @@ export async function createExpense({ source, amount, expense_date, category_ids
     if (linkErr) throw linkErr;
   }
 
+  const catLabels = (category_ids || [])
+    .map(cid => state.expenseCategories.find(c => c.id === Number(cid)))
+    .filter(Boolean)
+    .map(c => tagLabel(c))
+    .join(', ');
+
+  await recordAuditAndUndo({
+    action: 'create',
+    entity_type: 'expense',
+    entity_id: data.id,
+    summary: `지출 추가: "${data.source}" · ${formatGBPShort(amount)} (${expense_date}${catLabels ? ` · ${catLabels}` : ''})`,
+    after_data: { ...data, category_ids: category_ids || [] },
+  });
+
   await loadAllData();
   return data;
 }
 
 export async function updateExpense(id, { source, amount, expense_date, category_ids, notes }) {
+  const prev = state.expenses.find(e => e.id === id);
+  const prevCatIds = state.expenseLinks.filter(l => l.expense_id === id).map(l => l.category_id);
+
   const { error } = await supabase
     .from('expenses')
     .update({
@@ -744,34 +1250,64 @@ export async function updateExpense(id, { source, amount, expense_date, category
     if (insErr) throw insErr;
   }
 
+  await recordAuditAndUndo({
+    action: 'update',
+    entity_type: 'expense',
+    entity_id: id,
+    summary: `지출 수정: "${prev?.source || source}" (${formatGBPShort(prev?.amount || 0)} → ${formatGBPShort(amount)}, ${expense_date})`,
+    before_data: { expense: prev, category_ids: prevCatIds },
+    after_data: { source, amount, expense_date, category_ids: category_ids || [], notes },
+  });
+
   await loadAllData();
 }
 
 export async function deleteExpense(id) {
+  const prev = state.expenses.find(e => e.id === id);
+  const prevCatIds = state.expenseLinks.filter(l => l.expense_id === id).map(l => l.category_id);
   const { error } = await supabase.from('expenses').delete().eq('id', id);
   if (error) throw error;
-  await loadAllData();
-}
 
-export async function upsertBudget({ fiscal_year, category_id, annual_budget, warning_threshold_pct = 90 }) {
-  const { error } = await supabase
-    .from('budgets')
-    .upsert(
-      {
-        fiscal_year: Number(fiscal_year),
-        category_id: Number(category_id),
-        annual_budget: Number(annual_budget),
-        warning_threshold_pct: Number(warning_threshold_pct),
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: 'fiscal_year,category_id' }
-    );
-  if (error) throw error;
+  await recordAuditAndUndo({
+    action: 'delete',
+    entity_type: 'expense',
+    entity_id: id,
+    summary: `지출 삭제: "${prev?.source || id}" · ${formatGBPShort(prev?.amount || 0)} (${prev?.expense_date || ''})`,
+    before_data: { expense: prev, category_ids: prevCatIds },
+  });
+
   await loadAllData();
 }
 
 export async function upsertBudgetsBatch(rows) {
   if (!rows || rows.length === 0) return;
+
+  const prevByCat = new Map(state.budgets.map(b => [b.category_id, b]));
+  const catMap = new Map(state.expenseCategories.map(c => [c.id, c]));
+  const changedDescriptions = [];
+  const beforeSnapshot = [];
+
+  for (const r of rows) {
+    const cid = Number(r.category_id);
+    const prev = prevByCat.get(cid);
+    const prevAmt = Number(prev?.annual_budget || 0);
+    const prevThresh = Number(prev?.warning_threshold_pct || 90);
+    const nextAmt = Number(r.annual_budget || 0);
+    const nextThresh = Number(r.warning_threshold_pct ?? 90);
+
+    beforeSnapshot.push({
+      fiscal_year: Number(r.fiscal_year),
+      category_id: cid,
+      annual_budget: prevAmt,
+      warning_threshold_pct: prevThresh,
+    });
+
+    if (prevAmt !== nextAmt || prevThresh !== nextThresh) {
+      const cat = catMap.get(cid);
+      changedDescriptions.push(`${cat ? tagLabel(cat) : cid}: ${formatGBPShort(prevAmt)} → ${formatGBPShort(nextAmt)}`);
+    }
+  }
+
   const now = new Date().toISOString();
   const payload = rows.map(r => ({
     fiscal_year: Number(r.fiscal_year),
@@ -784,6 +1320,18 @@ export async function upsertBudgetsBatch(rows) {
     .from('budgets')
     .upsert(payload, { onConflict: 'fiscal_year,category_id' });
   if (error) throw error;
+
+  if (changedDescriptions.length > 0) {
+    await recordAuditAndUndo({
+      action: 'update',
+      entity_type: 'budget',
+      entity_id: String(rows[0].fiscal_year),
+      summary: `${rows[0].fiscal_year}년 예산 수정 (${changedDescriptions.slice(0, 3).join(', ')}${changedDescriptions.length > 3 ? ` 외 ${changedDescriptions.length - 3}건` : ''})`,
+      before_data: { rows: beforeSnapshot },
+      after_data: { rows: payload },
+    });
+  }
+
   await loadAllData();
 }
 
@@ -798,13 +1346,32 @@ export async function createExpenseCategory({ code, name, color }) {
     .select()
     .single();
   if (error) throw error;
+
+  await recordAuditAndUndo({
+    action: 'create',
+    entity_type: 'expense_category',
+    entity_id: data.id,
+    summary: `지출 코드 추가: ${data.code}_${data.name}`,
+    after_data: data,
+  });
+
   await loadAllData();
   return data;
 }
 
 export async function deleteExpenseCategory(id) {
+  const prev = state.expenseCategories.find(c => c.id === id);
   const { error } = await supabase.from('expense_categories').delete().eq('id', id);
   if (error) throw error;
+
+  await recordAuditAndUndo({
+    action: 'delete',
+    entity_type: 'expense_category',
+    entity_id: id,
+    summary: `지출 코드 삭제: ${prev ? tagLabel(prev) : id}`,
+    before_data: prev || null,
+  });
+
   await loadAllData();
 }
 
@@ -823,13 +1390,32 @@ export async function createOfferingType({ name, color, payment_method }) {
     .select()
     .single();
   if (error) throw error;
+
+  await recordAuditAndUndo({
+    action: 'create',
+    entity_type: 'offering_type',
+    entity_id: data.id,
+    summary: `헌금 종류 추가: ${data.name}`,
+    after_data: data,
+  });
+
   await loadAllData();
   return data;
 }
 
 export async function deleteOfferingType(id) {
+  const prev = state.offeringTypes.find(o => o.id === id);
   const { error } = await supabase.from('offering_types').delete().eq('id', id);
   if (error) throw error;
+
+  await recordAuditAndUndo({
+    action: 'delete',
+    entity_type: 'offering_type',
+    entity_id: id,
+    summary: `헌금 종류 삭제: ${prev?.name || id}`,
+    before_data: prev || null,
+  });
+
   await loadAllData();
 }
 
@@ -840,37 +1426,58 @@ export async function createDonor({ name, note = '' }) {
     .select()
     .single();
   if (error) throw error;
+
+  await recordAuditAndUndo({
+    action: 'create',
+    entity_type: 'donor',
+    entity_id: data.id,
+    summary: `헌금자 추가: ${data.name}`,
+    after_data: data,
+  });
+
   await loadAllData();
   return data;
 }
 
 export async function bulkCreateDonors(names) {
+  const existingSet = new Set(state.donors.map(d => d.name));
   const cleaned = [...new Set(names.map(n => n.trim()).filter(Boolean))];
+  const newlyAdded = cleaned.filter(n => !existingSet.has(n));
   if (!cleaned.length) return 0;
+
   const rows = cleaned.map(name => ({ name }));
   const { error } = await supabase
     .from('donors')
     .upsert(rows, { onConflict: 'name', ignoreDuplicates: true });
   if (error) throw error;
+
+  if (newlyAdded.length > 0) {
+    await recordAuditAndUndo({
+      action: 'create',
+      entity_type: 'donor',
+      summary: `헌금자 일괄 추가 (${newlyAdded.length}명): ${newlyAdded.slice(0, 4).join(', ')}${newlyAdded.length > 4 ? ' 외' : ''}`,
+      after_data: { bulk_names: newlyAdded },
+    });
+  }
+
   await loadAllData();
   return cleaned.length;
 }
 
 export async function deleteDonor(id) {
+  const prev = state.donors.find(d => d.id === id);
   const { error } = await supabase.from('donors').delete().eq('id', id);
   if (error) throw error;
-  await loadAllData();
-}
 
-export async function createIncomeTag({ code, name, color }) {
-  const { data, error } = await supabase
-    .from('income_tags')
-    .insert({ code: code.trim(), name: name.trim(), color: color || '#10b981' })
-    .select()
-    .single();
-  if (error) throw error;
+  await recordAuditAndUndo({
+    action: 'delete',
+    entity_type: 'donor',
+    entity_id: id,
+    summary: `헌금자 삭제: ${prev?.name || id}`,
+    before_data: prev || null,
+  });
+
   await loadAllData();
-  return data;
 }
 
 export async function inviteTeamMember({
@@ -902,6 +1509,7 @@ export async function inviteTeamMember({
 }
 
 export async function updateTeamMemberPermissions(id, {
+  display_name,
   role,
   perm_dashboard,
   perm_income,
@@ -909,15 +1517,28 @@ export async function updateTeamMemberPermissions(id, {
   perm_settings,
 }) {
   const isAdm = role === 'admin';
+  const patch = {
+    role,
+    perm_dashboard: isAdm ? 'read' : perm_dashboard,
+    perm_income: isAdm ? 'write' : perm_income,
+    perm_expenses: isAdm ? 'write' : perm_expenses,
+    perm_settings: isAdm ? 'write' : perm_settings,
+  };
+  if (display_name !== undefined) {
+    patch.display_name = display_name.trim() || null;
+  }
   const { error } = await supabase
     .from('finance_members')
-    .update({
-      role,
-      perm_dashboard: isAdm ? 'read' : perm_dashboard,
-      perm_income: isAdm ? 'write' : perm_income,
-      perm_expenses: isAdm ? 'write' : perm_expenses,
-      perm_settings: isAdm ? 'write' : perm_settings,
-    })
+    .update(patch)
+    .eq('id', id);
+  if (error) throw error;
+  await loadAllData();
+}
+
+export async function updateMemberDisplayName(id, displayName) {
+  const { error } = await supabase
+    .from('finance_members')
+    .update({ display_name: displayName.trim() || null })
     .eq('id', id);
   if (error) throw error;
   await loadAllData();

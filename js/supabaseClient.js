@@ -44,6 +44,7 @@ export function subscribeRealtime(onTableChange, onStatusChange) {
     'expense_category_links',
     'finance_members',
     'workspace_settings',
+    'activity_logs',
   ];
 
   let channel = supabase.channel('bkc-finance-live');

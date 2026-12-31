@@ -1,17 +1,23 @@
 import { supabase, claimMembership, subscribeRealtime, unsubscribeRealtime } from './supabaseClient.js';
 import {
   state,
+  MAX_UNDO_STEPS,
   loadAllData,
   subscribeState,
   notifyState,
   getBudgetSummary,
   canReadTab,
+  canWriteAnything,
   isAdmin,
   ensureValidActiveTab,
+  getMemberDisplayName,
   getPermissionSummaryLabel,
+  hydrateUndoStack,
+  getAvailableUndoList,
+  undoLastActions,
 } from './state.js';
 import { AVAILABLE_YEARS } from './config.js';
-import { escapeHtml, showToast } from './utils.js';
+import { escapeHtml, formatDateTime, openModal, showToast } from './utils.js';
 import { exportFullExcel } from './exportExcel.js';
 import { renderAuthView } from './views/auth.js';
 import { renderDashboardView, destroyDashboardCharts } from './views/dashboard.js';
@@ -22,6 +28,7 @@ import { renderSettingsView } from './views/settings.js';
 const appRoot = document.getElementById('app');
 let realtimeDebounce = null;
 let unauthorizedEmail = null;
+let undoInProgress = false;
 
 function scheduleRealtimeRefresh() {
   if (realtimeDebounce) clearTimeout(realtimeDebounce);
@@ -44,13 +51,17 @@ async function handleSession(displayName = null) {
     state.member = null;
     state.authorized = false;
     state.loading = false;
+    state.undoStack = [];
     unauthorizedEmail = null;
     renderApp();
     return;
   }
 
   state.user = session.user;
-  const { member, error } = await claimMembership(displayName);
+  hydrateUndoStack();
+
+  const metaName = displayName || session.user.user_metadata?.display_name || null;
+  const { member, error } = await claimMembership(metaName);
 
   if (error || !member) {
     unsubscribeRealtime();
@@ -100,6 +111,69 @@ function updateSyncBadge() {
   }
 }
 
+async function triggerUndoSteps(steps = 1) {
+  if (undoInProgress) return;
+  const list = getAvailableUndoList();
+  if (list.length === 0) {
+    showToast('취소할 최근 작업이 없습니다.', 'info');
+    return;
+  }
+  undoInProgress = true;
+  try {
+    const undone = await undoLastActions(steps);
+    if (undone.length === 1) {
+      showToast(`↩ 실행 취소됨: ${undone[0]}`, 'info', 4000);
+    } else if (undone.length > 1) {
+      showToast(`↩ 최근 ${undone.length}개 작업이 순서대로 취소되었습니다.`, 'info', 4200);
+    }
+  } catch (err) {
+    showToast(`실행 취소 실패: ${err.message}`, 'error');
+  } finally {
+    undoInProgress = false;
+  }
+}
+
+function openUndoHistoryModal() {
+  const list = getAvailableUndoList();
+  const close = openModal(`
+    <div class="modal-header">
+      <h3>↩ 실행 취소 내역 (최대 ${MAX_UNDO_STEPS}단계)</h3>
+      <button class="btn-close" data-modal-close>✕</button>
+    </div>
+    ${list.length === 0 ? `
+      <div class="empty-state-compact">아직 취소할 수 있는 최근 작업이 없습니다.</div>
+    ` : `
+      <p class="section-desc" style="margin-top:0;">최신 작업부터 최대 ${MAX_UNDO_STEPS}번째 전 작업까지 되돌릴 수 있습니다.</p>
+      <div class="undo-history-list">
+        ${list.map((u, idx) => `
+          <div class="undo-history-row">
+            <div class="undo-step-num">${idx + 1}</div>
+            <div class="undo-step-body">
+              <div class="undo-step-summary">${escapeHtml(u.summary)}</div>
+              <div class="undo-step-time">${formatDateTime(u.created_at)}</div>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" data-undo-to="${idx + 1}">
+              ${idx === 0 ? '↩ 취소' : `↩ 여기까지 (${idx + 1}건)`}
+            </button>
+          </div>
+        `).join('')}
+      </div>
+    `}
+    <div class="modal-footer">
+      <button type="button" class="btn btn-ghost" data-modal-close>닫기</button>
+    </div>
+  `, { maxWidth: '580px' });
+
+  document.querySelectorAll('[data-undo-to]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const steps = Number(btn.dataset.undoTo);
+      if (steps > 1 && !confirm(`최근 ${steps}개 작업을 순서대로 모두 취소할까요?`)) return;
+      close();
+      await triggerUndoSteps(steps);
+    });
+  });
+}
+
 function renderApp() {
   if (!state.authorized) {
     destroyDashboardCharts();
@@ -123,9 +197,11 @@ function renderApp() {
     { id: 'settings', label: 'Budgets & Lists', ko: '예산·설정', icon: '⚙️', badge: budgetAlertsCount },
   ];
 
-  // Show ONLY tabs the member has permission to view
   const visibleTabs = allTabs.filter(t => canReadTab(t.id));
   const permSummary = getPermissionSummaryLabel(state.member);
+  const memberName = getMemberDisplayName(state.member, state.user);
+  const undoList = getAvailableUndoList();
+  const canUndo = canWriteAnything();
 
   appRoot.innerHTML = `
     <div class="app-shell">
@@ -145,7 +221,7 @@ function renderApp() {
             </div>
           </div>
 
-          <!-- Desktop Tab Navigation (Filtered by Member Permissions) -->
+          <!-- Desktop Tab Navigation -->
           ${visibleTabs.length > 0 ? `
             <nav class="desktop-nav" aria-label="주 메뉴">
               ${visibleTabs.map(t => `
@@ -160,8 +236,20 @@ function renderApp() {
 
           <!-- Header Actions -->
           <div class="header-actions">
-            ${!isAdmin() ? `
-              <span class="perm-pill hide-sm" title="내 접근 권한: ${escapeHtml(permSummary)}">🔒 ${escapeHtml(permSummary)}</span>
+            <span class="user-pill hide-sm" title="${escapeHtml(state.user?.email || '')} · ${escapeHtml(permSummary)}">
+              👤 <strong>${escapeHtml(memberName)}</strong>${isAdmin() ? '' : ` · <span class="user-pill-perm">${escapeHtml(permSummary)}</span>`}
+            </span>
+
+            ${canUndo ? `
+              <div class="undo-split-group">
+                <button type="button" id="btn-header-undo" class="btn btn-secondary btn-sm undo-main-btn"
+                        ${undoList.length === 0 ? 'disabled' : ''}
+                        title="${undoList.length > 0 ? `실행 취소 (Cmd/Ctrl+Z): ${escapeHtml(undoList[0].summary)}` : '취소할 최근 작업 없음 (최대 10단계)'}">
+                  ↩<span class="hide-xs"> 취소</span>${undoList.length > 0 ? ` <span class="undo-count">${undoList.length}</span>` : ''}
+                </button>
+                <button type="button" id="btn-header-undo-menu" class="btn btn-secondary btn-sm undo-drop-btn"
+                        ${undoList.length === 0 ? 'disabled' : ''} title="최근 실행 내역 (최대 ${MAX_UNDO_STEPS}단계)">▾</button>
+              </div>
             ` : ''}
 
             <div class="sync-pill" title="Supabase Cloud Realtime Sync">
@@ -179,7 +267,7 @@ function renderApp() {
               </button>
             ` : ''}
 
-            <button id="btn-signout" class="btn btn-ghost btn-sm" title="${escapeHtml(state.user?.email || '')} 로그아웃">
+            <button id="btn-signout" class="btn btn-ghost btn-sm" title="${escapeHtml(memberName)} (${escapeHtml(state.user?.email || '')}) 로그아웃">
               <span class="hide-sm">로그아웃</span><span class="show-sm">⎋</span>
             </button>
           </div>
@@ -225,6 +313,9 @@ function renderApp() {
     });
   });
 
+  document.getElementById('btn-header-undo')?.addEventListener('click', () => triggerUndoSteps(1));
+  document.getElementById('btn-header-undo-menu')?.addEventListener('click', openUndoHistoryModal);
+
   document.getElementById('year-selector')?.addEventListener('change', async (e) => {
     state.selectedYear = Number(e.target.value);
     state.selectedBatchId = null;
@@ -254,7 +345,7 @@ function renderApp() {
       <div class="card empty-state">
         <div class="empty-icon">🔒</div>
         <h3>현재 허용된 탭 권한이 없습니다</h3>
-        <p><strong>${escapeHtml(state.user?.email || '')}</strong> 계정에 부여된 탭 권한이 아직 없습니다.<br/>관리자(Admin)에게 대시보드, 수입 또는 지출 탭 접근 권한을 요청해 주세요.</p>
+        <p><strong>${escapeHtml(memberName)} (${escapeHtml(state.user?.email || '')})</strong> 계정에 부여된 탭 권한이 아직 없습니다.<br/>관리자(Admin)에게 대시보드, 수입 또는 지출 탭 접근 권한을 요청해 주세요.</p>
       </div>
     `;
     return;
@@ -273,6 +364,21 @@ function renderApp() {
     renderSettingsView(mainEl);
   }
 }
+
+// Global Cmd+Z / Ctrl+Z shortcut (when not focused inside form inputs)
+document.addEventListener('keydown', (e) => {
+  if (!state.authorized || !canWriteAnything()) return;
+  if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'z') {
+    const tag = (document.activeElement?.tagName || '').toLowerCase();
+    if (tag === 'input' || tag === 'textarea' || tag === 'select' || document.activeElement?.isContentEditable) {
+      return;
+    }
+    if (getAvailableUndoList().length > 0) {
+      e.preventDefault();
+      triggerUndoSteps(1);
+    }
+  }
+});
 
 subscribeState(renderApp);
 

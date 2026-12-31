@@ -1,11 +1,16 @@
 import {
   state,
+  MAX_UNDO_STEPS,
   PERMISSION_PRESETS,
   isAdmin,
   canWriteTab,
   detectPresetKey,
+  getMemberDisplayName,
   getPermissionSummaryLabel,
   getBudgetSummary,
+  isLogUndoable,
+  undoActivityLogById,
+  notifyState,
   upsertBudgetsBatch,
   createExpenseCategory,
   deleteExpenseCategory,
@@ -16,6 +21,7 @@ import {
   deleteDonor,
   inviteTeamMember,
   updateTeamMemberPermissions,
+  updateMemberDisplayName,
   removeTeamMember,
   updateWorkspaceSettings,
 } from '../state.js';
@@ -23,6 +29,7 @@ import { exportFullExcel } from '../exportExcel.js';
 import {
   TAG_COLORS,
   escapeHtml,
+  formatDateTime,
   formatGBPShort,
   renderPill,
   showToast,
@@ -127,22 +134,28 @@ export function renderSettingsView(container) {
               const presetKey = detectPresetKey(m);
               const isAdmRow = m.role === 'admin';
               const summaryText = getPermissionSummaryLabel(m);
+              const memberName = getMemberDisplayName(m);
               return `
                 <div class="member-perm-card" data-member-card="${m.id}">
                   <div class="member-card-top">
-                    <div>
+                    <div style="flex:1;min-width:220px;">
                       <div class="member-name">
-                        ${escapeHtml(m.display_name || m.email.split('@')[0])}
+                        <span class="member-display-title">${escapeHtml(memberName)}</span>
                         ${isSelf ? '<span class="badge badge-ok">나</span>' : ''}
                         <span class="badge ${isAdmRow ? 'badge-ok' : 'badge-neutral'}">${isAdmRow ? 'Admin' : 'Member'}</span>
                         ${m.user_id ? '<span class="badge badge-ok">연결됨</span>' : '<span class="badge badge-warn">가입 대기</span>'}
                         <span class="badge badge-perm">${escapeHtml(summaryText)}</span>
                       </div>
                       <div class="member-email">${escapeHtml(m.email)}</div>
+                      <div class="member-name-edit-row">
+                        <label>표시 이름</label>
+                        <input type="text" class="member-name-input" data-mname="${m.id}" value="${escapeHtml(memberName)}" placeholder="멤버 이름 입력" />
+                        ${isSelf ? `<button type="button" class="btn btn-secondary btn-sm" data-save-self-name="${m.id}">이름 저장</button>` : ''}
+                      </div>
                     </div>
                     <div class="member-card-actions">
                       ${!isSelf ? `
-                        <button type="button" class="btn btn-primary btn-sm" data-save-member="${m.id}">권한 저장</button>
+                        <button type="button" class="btn btn-primary btn-sm" data-save-member="${m.id}">저장</button>
                         <button type="button" class="btn-icon-sm text-rose" data-del-member="${m.id}">제거</button>
                       ` : '<span class="text-muted" style="font-size:0.78rem;">본인 관리자 계정</span>'}
                     </div>
@@ -388,7 +401,90 @@ export function renderSettingsView(container) {
         </div>
       </section>
 
-      <!-- 5. Backup & Excel Export -->
+      <!-- 5. Activity Log (Member Edit Audit Trail + 10-Step Undo!) -->
+      <section class="card">
+        <div class="card-header">
+          <div class="card-title-group">
+            <span class="card-icon">📜</span>
+            <h2>변경 로그 (Activity Log)</h2>
+            <span class="card-hint">쓰기 권한 멤버의 모든 추가·수정·삭제 기록 · 최근 ${MAX_UNDO_STEPS}개 작업 되돌리기 가능</span>
+          </div>
+          <div class="filter-pills" role="group" aria-label="로그 필터">
+            <button type="button" class="pill-tab ${state.logFilter === 'members' ? 'active' : ''}" data-log-filter="members">멤버 변경 로그 (관리자 제외)</button>
+            <button type="button" class="pill-tab ${state.logFilter === 'all' ? 'active' : ''}" data-log-filter="all">전체 로그</button>
+          </div>
+        </div>
+
+        ${(() => {
+          const logs = state.logFilter === 'members'
+            ? state.activityLogs.filter(l => l.actor_role !== 'admin')
+            : state.activityLogs;
+          const undoableIds = new Set(
+            logs.filter(l => isLogUndoable(l)).slice(0, MAX_UNDO_STEPS).map(l => l.id)
+          );
+
+          if (logs.length === 0) {
+            return `
+              <div class="empty-state-compact">
+                ${state.logFilter === 'members'
+                  ? '아직 관리자 외 쓰기 권한 멤버가 수정하거나 입력한 기록이 없습니다.'
+                  : '아직 기록된 변경 로그가 없습니다.'}
+              </div>
+            `;
+          }
+
+          const actionBadge = (act) => {
+            if (act === 'create') return '<span class="badge badge-ok">추가</span>';
+            if (act === 'update') return '<span class="badge badge-perm">수정</span>';
+            if (act === 'delete') return '<span class="badge badge-danger">삭제</span>';
+            return '<span class="badge badge-warn">실행취소</span>';
+          };
+
+          return `
+            <div class="table-wrap">
+              <table class="data-table log-table">
+                <thead>
+                  <tr>
+                    <th style="width:165px;">일시</th>
+                    <th style="width:160px;">멤버</th>
+                    <th style="width:82px;">작업</th>
+                    <th>변경 내용</th>
+                    <th class="text-right" style="width:110px;">되돌리기</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${logs.map(l => {
+                    const canUndoRow = (admin || l.actor_user_id === state.user?.id) && undoableIds.has(l.id);
+                    return `
+                      <tr class="${l.is_undone ? 'log-row-undone' : ''}">
+                        <td class="nowrap text-muted" style="font-size:0.8rem;">${formatDateTime(l.created_at)}</td>
+                        <td>
+                          <div class="log-actor">
+                            <strong>${escapeHtml(l.actor_name)}</strong>
+                            ${l.actor_role === 'admin' ? '<span class="badge badge-neutral" style="font-size:0.66rem;">Admin</span>' : ''}
+                          </div>
+                          <div class="log-email">${escapeHtml(l.actor_email)}</div>
+                        </td>
+                        <td>${actionBadge(l.action)}</td>
+                        <td class="log-summary-cell">${escapeHtml(l.summary)}</td>
+                        <td class="text-right nowrap">
+                          ${l.is_undone
+                            ? `<span class="status-unbudgeted">취소됨${l.undone_by_name ? ` (${escapeHtml(l.undone_by_name)})` : ''}</span>`
+                            : canUndoRow
+                              ? `<button type="button" class="btn-icon-sm" data-undo-log="${l.id}">↩ 취소</button>`
+                              : '<span class="text-muted">-</span>'}
+                        </td>
+                      </tr>
+                    `;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+          `;
+        })()}
+      </section>
+
+      <!-- 6. Backup & Excel Export -->
       <section class="card">
         <div class="card-header">
           <div class="card-title-group">
@@ -402,7 +498,7 @@ export function renderSettingsView(container) {
             <button id="btn-settings-json" class="btn btn-secondary" style="width:100%;">💾 JSON 원본 백업 다운로드</button>
           </div>
           <div class="sync-info-box">
-            <div><strong>내 계정:</strong> ${escapeHtml(state.user?.email || '')} (${escapeHtml(getPermissionSummaryLabel(state.member))})</div>
+            <div><strong>내 계정:</strong> ${escapeHtml(getMemberDisplayName())} (${escapeHtml(state.user?.email || '')} · ${escapeHtml(getPermissionSummaryLabel(state.member))})</div>
             <div><strong>Supabase Cloud:</strong> bkc-finance (London eu-west-2)</div>
             <div><strong>실시간 동기화 상태:</strong> ${state.syncStatus === 'SUBSCRIBED' ? '🟢 실시간 연결됨' : '🟡 연결 확인 중'}</div>
             <div><strong>iPhone 16 앱 설치:</strong> Safari 공유 버튼 → <strong>홈 화면에 추가</strong></div>
@@ -523,10 +619,32 @@ export function renderSettingsView(container) {
       });
     });
 
-    // Save member permissions button
+    // Save own display name (Admin)
+    container.querySelectorAll('[data-save-self-name]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const mid = Number(btn.dataset.saveSelfName);
+        const nameInput = container.querySelector(`[data-mname="${mid}"]`);
+        const newName = nameInput?.value.trim() || '';
+        if (!newName) {
+          showToast('표시 이름을 입력해 주세요.', 'error');
+          return;
+        }
+        btn.disabled = true;
+        try {
+          await updateMemberDisplayName(mid, newName);
+          showToast(`이름이 "${newName}"(으)로 저장되었습니다.`, 'success');
+        } catch (err) {
+          showToast(`이름 저장 실패: ${err.message}`, 'error');
+          btn.disabled = false;
+        }
+      });
+    });
+
+    // Save member name & permissions button
     container.querySelectorAll('[data-save-member]').forEach(btn => {
       btn.addEventListener('click', async () => {
         const mid = Number(btn.dataset.saveMember);
+        const nameInput = container.querySelector(`[data-mname="${mid}"]`);
         const presetEl = container.querySelector(`[data-preset-for="${mid}"]`);
         const getVal = (field) => container.querySelector(`[data-mperm="${mid}"][data-field="${field}"]`)?.value;
         const role = presetEl?.value === 'admin' ? 'admin' : 'member';
@@ -534,17 +652,18 @@ export function renderSettingsView(container) {
         btn.textContent = '저장 중...';
         try {
           await updateTeamMemberPermissions(mid, {
+            display_name: nameInput?.value ?? undefined,
             role,
             perm_dashboard: getVal('perm_dashboard') || 'none',
             perm_income: getVal('perm_income') || 'none',
             perm_expenses: getVal('perm_expenses') || 'none',
             perm_settings: getVal('perm_settings') || 'none',
           });
-          showToast('멤버 권한이 저장되어 실시간으로 반영되었습니다.', 'success');
+          showToast('멤버 이름과 권한이 저장되어 실시간으로 반영되었습니다.', 'success');
         } catch (err) {
-          showToast(`권한 저장 실패: ${err.message}`, 'error');
+          showToast(`저장 실패: ${err.message}`, 'error');
           btn.disabled = false;
-          btn.textContent = '권한 저장';
+          btn.textContent = '저장';
         }
       });
     });
@@ -740,6 +859,31 @@ export function renderSettingsView(container) {
         showToast('삭제되었습니다.', 'info');
       } catch (err) {
         showToast(`삭제 실패: ${err.message}`, 'error');
+      }
+    });
+  });
+
+  // ---------- Activity Log Filter & Undo Handlers ----------
+  container.querySelectorAll('[data-log-filter]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.logFilter = btn.dataset.logFilter;
+      notifyState();
+    });
+  });
+
+  container.querySelectorAll('[data-undo-log]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const logId = Number(btn.dataset.undoLog);
+      if (!confirm('이 변경 작업을 원래 상태로 되돌릴까요?')) return;
+      btn.disabled = true;
+      btn.textContent = '취소 중...';
+      try {
+        const summary = await undoActivityLogById(logId);
+        showToast(`↩ 되돌리기 완료: ${summary}`, 'success', 4000);
+      } catch (err) {
+        showToast(`되돌리기 실패: ${err.message}`, 'error');
+        btn.disabled = false;
+        btn.textContent = '↩ 취소';
       }
     });
   });

@@ -1686,3 +1686,139 @@ button, input, select, textarea {
   gap: 4px;
 }
 .th-sort-btn:hover { color: var(--accent); }
+
+/* Member Display Name, Header Undo Split Button & Activity Logs */
+.user-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  font-size: 0.78rem;
+  color: var(--text);
+  white-space: nowrap;
+}
+.user-pill-perm {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.undo-split-group {
+  display: inline-flex;
+  align-items: stretch;
+}
+.undo-main-btn {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+  border-right: none;
+  padding-right: 9px;
+}
+.undo-drop-btn {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  padding: 6px 7px;
+  font-size: 0.72rem;
+}
+.undo-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--primary);
+  color: #ffffff;
+  font-size: 0.68rem;
+  font-weight: 800;
+}
+
+.undo-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 380px;
+  overflow-y: auto;
+}
+.undo-history-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: #fcfcfd;
+}
+.undo-step-num {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
+  font-size: 0.76rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.undo-step-body { flex: 1; min-width: 0; }
+.undo-step-summary {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--text);
+}
+.undo-step-time {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+
+.member-display-title {
+  font-size: 0.94rem;
+  font-weight: 800;
+}
+.member-name-edit-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+.member-name-edit-row label {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+.member-name-input {
+  height: 32px;
+  padding: 0 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--surface);
+  font-size: 0.84rem;
+  font-weight: 600;
+  width: 180px;
+}
+
+.log-actor {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.84rem;
+}
+.log-email {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+.log-summary-cell {
+  font-size: 0.84rem;
+  color: var(--text);
+}
+.log-row-undone td {
+  opacity: 0.55;
+}
+.log-row-undone .log-summary-cell {
+  text-decoration: line-through;
+}
