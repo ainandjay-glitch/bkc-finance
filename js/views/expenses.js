@@ -49,16 +49,27 @@ export function renderExpensesView(container) {
 
   const totalFiltered = filtered.reduce((s, e) => s + Number(e.amount || 0), 0);
 
-  // Group expenses by month (descending: latest month first, matching Notion Image 3 Q2 view)
+  const sortMode = state.expenseSort || 'date_asc';
+
+  // Group expenses by month and sort rows within each month by date
   const grouped = new Map();
   for (const exp of filtered) {
     const mNum = exp.expense_month || Number((exp.expense_date || '').split('-')[1]) || 1;
     if (!grouped.has(mNum)) grouped.set(mNum, []);
     grouped.get(mNum).push(exp);
   }
-  const monthNums = Array.from(grouped.keys()).sort((a, b) => b - a);
+  for (const rows of grouped.values()) {
+    rows.sort((a, b) => {
+      const cmp = (a.expense_date || '').localeCompare(b.expense_date || '');
+      if (sortMode === 'date_desc') {
+        return cmp !== 0 ? -cmp : b.id - a.id;
+      }
+      return cmp !== 0 ? cmp : a.id - b.id;
+    });
+  }
+  const monthNums = Array.from(grouped.keys()).sort((a, b) => (sortMode === 'date_desc' ? b - a : a - b));
 
-  // Default expand the most recent month if user hasn't toggled it yet
+  // Default expand the first visible month if user hasn't toggled any yet
   if (monthNums.length > 0 && Object.keys(state.expandedExpenseMonths).length === 0) {
     state.expandedExpenseMonths[monthNums[0]] = true;
   }
@@ -83,6 +94,10 @@ export function renderExpensesView(container) {
             `).join('')}
           </select>
           <input type="search" id="expense-search" class="search-input" placeholder="지출 내용 또는 코드 검색..." value="${escapeHtml(state.expenseSearch)}" />
+          <div class="filter-pills" role="group" aria-label="날짜 정렬">
+            <button type="button" class="pill-tab ${sortMode === 'date_asc' ? 'active' : ''}" data-exp-sort="date_asc">날짜순 ↑</button>
+            <button type="button" class="pill-tab ${sortMode === 'date_desc' ? 'active' : ''}" data-exp-sort="date_desc">최신순 ↓</button>
+          </div>
         </div>
         <div class="toolbar-right">
           ${!canWrite ? '<span class="badge badge-neutral">👁️ 읽기 전용</span>' : ''}
@@ -128,7 +143,11 @@ export function renderExpensesView(container) {
                           <th>Source (지출 내역)</th>
                           <th class="text-right">Amount</th>
                           <th>Tags (코드 항목)</th>
-                          <th>Date (지출 일자)</th>
+                          <th>
+                            <button type="button" class="th-sort-btn" data-toggle-exp-date-sort title="날짜 정렬 전환">
+                              Date (지출 일자) ${sortMode === 'date_asc' ? '↑' : '↓'}
+                            </button>
+                          </th>
                           ${canWrite ? '<th class="text-right" style="width:96px;">관리</th>' : ''}
                         </tr>
                       </thead>
@@ -179,6 +198,20 @@ export function renderExpensesView(container) {
   container.querySelectorAll('[data-exp-q]').forEach(btn => {
     btn.addEventListener('click', () => {
       state.expenseQuarter = btn.dataset.expQ === 'all' ? 'all' : Number(btn.dataset.expQ);
+      notifyState();
+    });
+  });
+
+  container.querySelectorAll('[data-exp-sort]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.expenseSort = btn.dataset.expSort;
+      notifyState();
+    });
+  });
+
+  container.querySelectorAll('[data-toggle-exp-date-sort]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.expenseSort = state.expenseSort === 'date_asc' ? 'date_desc' : 'date_asc';
       notifyState();
     });
   });

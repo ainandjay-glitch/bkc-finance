@@ -86,6 +86,7 @@ export const state = {
   expenseQuarter: 'all',
   expenseCategoryFilter: 'all',
   expenseSearch: '',
+  expenseSort: 'date_asc', // 'date_asc' | 'date_desc'
   expandedExpenseMonths: {},
 
   // Aggregated dashboard summary from RPC (used for dashboard-only / partial-access members)
