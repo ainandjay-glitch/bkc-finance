@@ -6,7 +6,7 @@ import {
   detectPresetKey,
   getPermissionSummaryLabel,
   getBudgetSummary,
-  upsertBudget,
+  upsertBudgetsBatch,
   createExpenseCategory,
   deleteExpenseCategory,
   createOfferingType,
@@ -227,7 +227,7 @@ export function renderSettingsView(container) {
             </thead>
             <tbody>
               ${budgetSummary.rows.map(r => `
-                <tr data-budget-row="${r.category.id}">
+                <tr data-budget-row="${r.category.id}" data-spent="${r.spent}">
                   <td>${renderPill(tagLabel(r.category), r.category.color)}</td>
                   <td>
                     <input type="number" class="table-input budget-amount-input" data-cat-id="${r.category.id}"
@@ -240,17 +240,17 @@ export function renderSettingsView(container) {
                            ${canWriteSettings ? '' : 'disabled'} />
                   </td>
                   <td class="text-right"><strong>${formatGBPShort(r.spent)}</strong></td>
-                  <td class="text-right ${r.remaining < 0 ? 'text-rose' : ''}">
+                  <td class="text-right budget-rem-cell ${r.annualBudget > 0 && r.remaining < 0 ? 'text-rose' : ''}">
                     ${r.annualBudget > 0 ? formatGBPShort(r.remaining) : '-'}
                   </td>
-                  <td class="text-right">
+                  <td class="text-right budget-status-cell">
                     ${r.status === 'over'
                       ? '<span class="badge badge-danger">🚨 초과</span>'
                       : r.status === 'warning'
                         ? `<span class="badge badge-warn">⚠️ ≤10% (${r.usedPct.toFixed(0)}%)</span>`
                         : r.status === 'ok'
-                          ? `<span class="badge badge-ok">${r.usedPct.toFixed(0)}% 사용</span>`
-                          : '<span class="badge badge-neutral">미설정</span>'}
+                          ? `<span class="badge badge-ok">${r.usedPct.toFixed(1)}% 사용</span>`
+                          : '<span class="status-unbudgeted">예산 미입력</span>'}
                   </td>
                 </tr>
               `).join('')}
@@ -258,11 +258,11 @@ export function renderSettingsView(container) {
             <tfoot>
               <tr class="table-sum-row">
                 <td><strong>전체 예산 합계</strong></td>
-                <td><strong>${formatGBPShort(budgetSummary.totalBudget)}</strong></td>
+                <td><strong id="budget-total-val">${formatGBPShort(budgetSummary.totalBudget)}</strong></td>
                 <td></td>
-                <td class="text-right"><strong>${formatGBPShort(budgetSummary.totalExpensesAll)}</strong></td>
-                <td class="text-right"><strong>${formatGBPShort(budgetSummary.overallRemaining)}</strong></td>
-                <td class="text-right"><strong>${budgetSummary.totalBudget > 0 ? `${budgetSummary.overallUsedPct.toFixed(1)}%` : '-'}</strong></td>
+                <td class="text-right"><strong id="budget-spent-total-val">${formatGBPShort(budgetSummary.totalExpensesAll)}</strong></td>
+                <td class="text-right"><strong id="budget-rem-total-val" class="${budgetSummary.totalBudget > 0 && budgetSummary.overallRemaining < 0 ? 'text-rose' : ''}">${budgetSummary.totalBudget > 0 ? formatGBPShort(budgetSummary.overallRemaining) : '-'}</strong></td>
+                <td class="text-right"><strong id="budget-pct-total-val">${budgetSummary.totalBudget > 0 ? `${budgetSummary.overallUsedPct.toFixed(1)}%` : '-'}</strong></td>
               </tr>
             </tfoot>
           </table>
@@ -563,33 +563,98 @@ export function renderSettingsView(container) {
   }
 
   // ---------- Budget & Lists Handlers ----------
-  document.getElementById('btn-save-all-budgets')?.addEventListener('click', async () => {
-    const btn = document.getElementById('btn-save-all-budgets');
-    btn.disabled = true;
-    btn.textContent = '저장 중...';
+  const saveBudgetsBtn = document.getElementById('btn-save-all-budgets');
+  const recalcBudgetTableLive = (markDirty = false) => {
+    const rows = container.querySelectorAll('tr[data-budget-row]');
+    let totalBudgetLive = 0;
+    const totalSpentAll = budgetSummary.totalExpensesAll;
+
+    rows.forEach(tr => {
+      const cid = Number(tr.dataset.budgetRow);
+      const spent = Number(tr.dataset.spent || 0);
+      const amtEl = tr.querySelector(`.budget-amount-input[data-cat-id="${cid}"]`);
+      const threshEl = tr.querySelector(`.budget-thresh-input[data-cat-id="${cid}"]`);
+      const remCell = tr.querySelector('.budget-rem-cell');
+      const statusCell = tr.querySelector('.budget-status-cell');
+
+      const annual = Math.max(0, Number(amtEl?.value || 0));
+      const thresh = Math.min(100, Math.max(50, Number(threshEl?.value || 90)));
+      totalBudgetLive += annual;
+
+      const rem = Math.round((annual - spent) * 100) / 100;
+      const pct = annual > 0 ? (spent / annual) * 100 : 0;
+      const remPct = annual > 0 ? (rem / annual) * 100 : null;
+
+      if (remCell) {
+        remCell.textContent = annual > 0 ? formatGBPShort(rem) : '-';
+        remCell.classList.toggle('text-rose', annual > 0 && rem < 0);
+      }
+      if (statusCell) {
+        if (annual <= 0) {
+          statusCell.innerHTML = '<span class="status-unbudgeted">예산 미입력</span>';
+        } else if (spent > annual) {
+          statusCell.innerHTML = '<span class="badge badge-danger">🚨 초과</span>';
+        } else if (pct >= thresh || remPct <= (100 - thresh)) {
+          statusCell.innerHTML = `<span class="badge badge-warn">⚠️ ≤10% (${pct.toFixed(0)}%)</span>`;
+        } else {
+          statusCell.innerHTML = `<span class="badge badge-ok">${pct.toFixed(1)}% 사용</span>`;
+        }
+      }
+    });
+
+    const totalBudgetEl = document.getElementById('budget-total-val');
+    const totalRemEl = document.getElementById('budget-rem-total-val');
+    const totalPctEl = document.getElementById('budget-pct-total-val');
+    const overallRem = Math.round((totalBudgetLive - totalSpentAll) * 100) / 100;
+    const overallPct = totalBudgetLive > 0 ? (totalSpentAll / totalBudgetLive) * 100 : 0;
+
+    if (totalBudgetEl) totalBudgetEl.textContent = formatGBPShort(totalBudgetLive);
+    if (totalRemEl) {
+      totalRemEl.textContent = totalBudgetLive > 0 ? formatGBPShort(overallRem) : '-';
+      totalRemEl.classList.toggle('text-rose', totalBudgetLive > 0 && overallRem < 0);
+    }
+    if (totalPctEl) totalPctEl.textContent = totalBudgetLive > 0 ? `${overallPct.toFixed(1)}%` : '-';
+
+    if (markDirty && saveBudgetsBtn) {
+      saveBudgetsBtn.classList.add('btn-dirty');
+      saveBudgetsBtn.textContent = '예산 전체 저장 ●';
+    }
+  };
+
+  container.querySelectorAll('.budget-amount-input, .budget-thresh-input').forEach(input => {
+    input.addEventListener('input', () => recalcBudgetTableLive(true));
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        saveBudgetsBtn?.click();
+      }
+    });
+  });
+
+  saveBudgetsBtn?.addEventListener('click', async () => {
+    saveBudgetsBtn.disabled = true;
+    saveBudgetsBtn.textContent = '저장 중...';
     try {
       const amtInputs = container.querySelectorAll('.budget-amount-input');
-      const tasks = [];
+      const rowsToSave = [];
       amtInputs.forEach(input => {
         const cid = Number(input.dataset.catId);
-        const val = Number(input.value || 0);
+        const val = Math.max(0, Number(input.value || 0));
         const threshEl = container.querySelector(`.budget-thresh-input[data-cat-id="${cid}"]`);
         const thresh = Math.min(100, Math.max(50, Number(threshEl?.value || 90)));
-        if (val >= 0) {
-          tasks.push(upsertBudget({
-            fiscal_year: year,
-            category_id: cid,
-            annual_budget: val,
-            warning_threshold_pct: thresh,
-          }));
-        }
+        rowsToSave.push({
+          fiscal_year: year,
+          category_id: cid,
+          annual_budget: val,
+          warning_threshold_pct: thresh,
+        });
       });
-      await Promise.all(tasks);
+      await upsertBudgetsBatch(rowsToSave);
       showToast(`${year}년 예산이 Supabase에 저장되었습니다!`, 'success');
     } catch (err) {
       showToast(`예산 저장 실패: ${err.message}`, 'error');
-      btn.disabled = false;
-      btn.textContent = '예산 전체 저장';
+      saveBudgetsBtn.disabled = false;
+      saveBudgetsBtn.textContent = '예산 전체 저장';
     }
   });
 

@@ -770,6 +770,23 @@ export async function upsertBudget({ fiscal_year, category_id, annual_budget, wa
   await loadAllData();
 }
 
+export async function upsertBudgetsBatch(rows) {
+  if (!rows || rows.length === 0) return;
+  const now = new Date().toISOString();
+  const payload = rows.map(r => ({
+    fiscal_year: Number(r.fiscal_year),
+    category_id: Number(r.category_id),
+    annual_budget: Number(r.annual_budget),
+    warning_threshold_pct: Number(r.warning_threshold_pct ?? 90),
+    updated_at: now,
+  }));
+  const { error } = await supabase
+    .from('budgets')
+    .upsert(payload, { onConflict: 'fiscal_year,category_id' });
+  if (error) throw error;
+  await loadAllData();
+}
+
 export async function createExpenseCategory({ code, name, color }) {
   const { data, error } = await supabase
     .from('expense_categories')
