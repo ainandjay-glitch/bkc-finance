@@ -3,7 +3,7 @@ import { escapeHtml, showToast } from '../utils.js';
 
 let authMode = 'signin'; // 'signin' | 'signup'
 
-export function renderAuthView(container, { unauthorizedEmail = null, onAuthSuccess }) {
+export function renderAuthView(container, { unauthorizedEmail = null, noticeMessage = null, onAuthSuccess }) {
   if (unauthorizedEmail) {
     container.innerHTML = `
       <div class="auth-shell">
@@ -52,6 +52,12 @@ export function renderAuthView(container, { unauthorizedEmail = null, onAuthSucc
           <button type="button" class="seg-btn ${authMode === 'signup' ? 'active' : ''}" data-mode="signup">계정 만들기</button>
         </div>
 
+        ${noticeMessage ? `
+          <div class="alert-box alert-warning" style="margin-bottom:16px;font-size:0.83rem;">
+            ${escapeHtml(noticeMessage)}
+          </div>
+        ` : ''}
+
         <form id="auth-form" class="form-stack">
           ${authMode === 'signup' ? `
             <div class="field">
@@ -85,7 +91,7 @@ export function renderAuthView(container, { unauthorizedEmail = null, onAuthSucc
   container.querySelectorAll('[data-mode]').forEach(btn => {
     btn.addEventListener('click', () => {
       authMode = btn.dataset.mode;
-      renderAuthView(container, { unauthorizedEmail: null, onAuthSuccess });
+      renderAuthView(container, { unauthorizedEmail: null, noticeMessage: null, onAuthSuccess });
     });
   });
 

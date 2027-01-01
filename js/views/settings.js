@@ -1,6 +1,7 @@
 import {
   state,
   MAX_UNDO_STEPS,
+  AUTO_LOGOUT_OPTIONS,
   PERMISSION_PRESETS,
   isAdmin,
   canWriteTab,
@@ -42,6 +43,8 @@ export function renderSettingsView(container) {
   const admin = isAdmin();
   const canWriteSettings = canWriteTab('settings');
   const openSignup = state.workspaceSettings?.allow_open_signup !== false;
+  const autoLogoutMinutes = Number(state.workspaceSettings?.auto_logout_minutes ?? 30);
+  const autoLogoutLabel = AUTO_LOGOUT_OPTIONS.find(o => o.value === autoLogoutMinutes)?.label || `${autoLogoutMinutes}분 미활동 시`;
 
   container.innerHTML = `
     <div class="page-stack">
@@ -62,7 +65,7 @@ export function renderSettingsView(container) {
             </div>
           </div>
 
-          <!-- Open Signup Default Policy Toggle -->
+          <!-- Open Signup Default Policy & Auto-Logout Security Bar -->
           <div class="policy-bar">
             <div class="policy-text">
               <div class="policy-title">신규 멤버 가입 기본 권한: <strong>대시보드만 읽기</strong></div>
@@ -76,6 +79,22 @@ export function renderSettingsView(container) {
               <input type="checkbox" id="toggle-open-signup" ${openSignup ? 'checked' : ''} />
               <span>신규 가입 자동 승인</span>
             </label>
+          </div>
+
+          <div class="policy-bar">
+            <div class="policy-text">
+              <div class="policy-title">⏱️ 자동 로그아웃 (보안 세션 제한)</div>
+              <div class="policy-sub">
+                ${autoLogoutMinutes > 0
+                  ? `모든 기기(Mac Mini · MacBook · iPhone 16)에서 ${autoLogoutMinutes}분 동안 활동이 없으면 1분 전 안내 후 자동 로그아웃됩니다.`
+                  : '현재 자동 로그아웃이 꺼져 있습니다. 보안을 위해 15~30분 설정을 권장합니다.'}
+              </div>
+            </div>
+            <select id="select-auto-logout" class="filter-select" style="min-width:190px;">
+              ${AUTO_LOGOUT_OPTIONS.map(opt => `
+                <option value="${opt.value}" ${opt.value === autoLogoutMinutes ? 'selected' : ''}>${escapeHtml(opt.label)}</option>
+              `).join('')}
+            </select>
           </div>
 
           <!-- Invite New Member Form with Preset & Per-Tab Permissions -->
@@ -499,6 +518,7 @@ export function renderSettingsView(container) {
           </div>
           <div class="sync-info-box">
             <div><strong>내 계정:</strong> ${escapeHtml(getMemberDisplayName())} (${escapeHtml(state.user?.email || '')} · ${escapeHtml(getPermissionSummaryLabel(state.member))})</div>
+            <div><strong>자동 로그아웃:</strong> ⏱️ ${escapeHtml(autoLogoutLabel)}</div>
             <div><strong>Supabase Cloud:</strong> bkc-finance (London eu-west-2)</div>
             <div><strong>실시간 동기화 상태:</strong> ${state.syncStatus === 'SUBSCRIBED' ? '🟢 실시간 연결됨' : '🟡 연결 확인 중'}</div>
             <div><strong>iPhone 16 앱 설치:</strong> Safari 공유 버튼 → <strong>홈 화면에 추가</strong></div>
@@ -522,6 +542,22 @@ export function renderSettingsView(container) {
         );
       } catch (err) {
         showToast(`설정 저장 실패: ${err.message}`, 'error');
+      }
+    });
+
+    // Auto-logout timeout selector
+    document.getElementById('select-auto-logout')?.addEventListener('change', async (e) => {
+      const minutes = Number(e.target.value);
+      try {
+        await updateWorkspaceSettings({ auto_logout_minutes: minutes });
+        showToast(
+          minutes > 0
+            ? `자동 로그아웃 시간이 ${minutes}분으로 설정되었습니다.`
+            : '자동 로그아웃이 해제되었습니다.',
+          'success'
+        );
+      } catch (err) {
+        showToast(`자동 로그아웃 설정 실패: ${err.message}`, 'error');
       }
     });
 

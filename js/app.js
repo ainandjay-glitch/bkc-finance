@@ -28,7 +28,173 @@ import { renderSettingsView } from './views/settings.js';
 const appRoot = document.getElementById('app');
 let realtimeDebounce = null;
 let unauthorizedEmail = null;
+let authNoticeMessage = null;
 let undoInProgress = false;
+
+// ---------- Idle Auto-Logout Monitor (Desktop + iPhone 16 PWA safe) ----------
+const IDLE_WARNING_MS = 60 * 1000; // Warn 60 seconds before auto-logout
+let idleIntervalId = null;
+let lastActivityWriteMs = 0;
+let idleWarningModalOpen = false;
+let autoLogoutInFlight = false;
+
+function idleStorageKey() {
+  return `bkc_finance_last_activity_${state.user?.id || 'anon'}`;
+}
+
+function getAutoLogoutMinutes() {
+  const mins = Number(state.workspaceSettings?.auto_logout_minutes ?? 30);
+  return Number.isFinite(mins) && mins >= 0 ? mins : 30;
+}
+
+function getLastActivityTime() {
+  try {
+    const raw = Number(localStorage.getItem(idleStorageKey()));
+    if (Number.isFinite(raw) && raw > 0) return raw;
+  } catch {
+    // ignore
+  }
+  return Date.now();
+}
+
+function recordUserActivity(force = false) {
+  if (!state.authorized || !state.user?.id) return;
+  if (idleWarningModalOpen && !force) return; // Don't silently dismiss countdown modal via background mousemove/scroll
+  const now = Date.now();
+  if (!force && now - lastActivityWriteMs < 4000) return;
+  lastActivityWriteMs = now;
+  try {
+    localStorage.setItem(idleStorageKey(), String(now));
+  } catch {
+    // ignore
+  }
+}
+
+function clearStoredActivity() {
+  try {
+    localStorage.removeItem(idleStorageKey());
+  } catch {
+    // ignore
+  }
+}
+
+function closeIdleWarningModal() {
+  if (!idleWarningModalOpen) return;
+  idleWarningModalOpen = false;
+  const backdrop = document.getElementById('idle-warning-backdrop');
+  if (backdrop) backdrop.remove();
+}
+
+function showOrUpdateIdleWarningModal(remainingSec) {
+  const secs = Math.max(1, Math.ceil(remainingSec));
+  if (idleWarningModalOpen) {
+    const cd = document.getElementById('idle-countdown-sec');
+    if (cd) cd.textContent = String(secs);
+    return;
+  }
+  idleWarningModalOpen = true;
+  const root = document.getElementById('modal-root');
+  if (!root) return;
+  const wrapper = document.createElement('div');
+  wrapper.id = 'idle-warning-backdrop';
+  wrapper.className = 'modal-backdrop';
+  wrapper.style.zIndex = '150';
+  wrapper.innerHTML = `
+    <div class="modal-card" style="max-width:410px;" role="alertdialog" aria-modal="true">
+      <div class="modal-header">
+        <h3>🔒 자동 로그아웃 안내</h3>
+      </div>
+      <p style="margin:0 0 16px;font-size:0.9rem;color:var(--text-secondary);line-height:1.6;">
+        일정 시간 동안 활동이 없어 보안을 위해
+        <strong style="color:var(--rose);"><span id="idle-countdown-sec">${secs}</span>초 후</strong>
+        자동으로 로그아웃됩니다.
+      </p>
+      <div class="modal-footer" style="margin-top:0;">
+        <button type="button" id="btn-idle-logout-now" class="btn btn-ghost">지금 로그아웃</button>
+        <button type="button" id="btn-idle-stay" class="btn btn-primary">로그인 유지하기</button>
+      </div>
+    </div>
+  `;
+  root.appendChild(wrapper);
+
+  document.getElementById('btn-idle-stay')?.addEventListener('click', () => {
+    closeIdleWarningModal();
+    recordUserActivity(true);
+    showToast('로그인 시간이 연장되었습니다.', 'info');
+  });
+
+  document.getElementById('btn-idle-logout-now')?.addEventListener('click', async () => {
+    closeIdleWarningModal();
+    clearStoredActivity();
+    await supabase.auth.signOut();
+    showToast('로그아웃되었습니다.', 'info');
+  });
+}
+
+async function performAutoLogout(minutes) {
+  if (autoLogoutInFlight) return;
+  autoLogoutInFlight = true;
+  closeIdleWarningModal();
+  stopIdleMonitor();
+  clearStoredActivity();
+  authNoticeMessage = `🔒 ${minutes}분 동안 활동이 없어 보안을 위해 자동 로그아웃되었습니다. 다시 로그인해 주세요.`;
+  try {
+    await supabase.auth.signOut();
+  } catch (err) {
+    console.error('Auto logout error:', err);
+  } finally {
+    autoLogoutInFlight = false;
+  }
+}
+
+function checkIdleStatus() {
+  if (!state.authorized || !state.user?.id || autoLogoutInFlight) return;
+  const minutes = getAutoLogoutMinutes();
+  if (minutes <= 0) {
+    closeIdleWarningModal();
+    return;
+  }
+  const timeoutMs = minutes * 60 * 1000;
+  const elapsed = Date.now() - getLastActivityTime();
+  const remainingMs = timeoutMs - elapsed;
+
+  if (remainingMs <= 0) {
+    performAutoLogout(minutes);
+  } else if (remainingMs <= IDLE_WARNING_MS) {
+    showOrUpdateIdleWarningModal(remainingMs / 1000);
+  } else {
+    closeIdleWarningModal();
+  }
+}
+
+function startIdleMonitor() {
+  stopIdleMonitor();
+  // Ensure an initial timestamp exists if none was saved yet
+  if (!localStorage.getItem(idleStorageKey())) {
+    recordUserActivity(true);
+  }
+  // Check immediately in case user reopened iPhone 16 PWA after long sleep
+  checkIdleStatus();
+  idleIntervalId = setInterval(checkIdleStatus, 1000);
+}
+
+function stopIdleMonitor() {
+  if (idleIntervalId) {
+    clearInterval(idleIntervalId);
+    idleIntervalId = null;
+  }
+  closeIdleWarningModal();
+}
+
+['pointerdown', 'keydown', 'touchstart', 'click'].forEach(evt => {
+  window.addEventListener(evt, () => recordUserActivity(false), { passive: true });
+});
+window.addEventListener('scroll', () => recordUserActivity(false), { passive: true });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') checkIdleStatus();
+});
+window.addEventListener('focus', () => checkIdleStatus());
+window.addEventListener('pageshow', () => checkIdleStatus());
 
 function scheduleRealtimeRefresh() {
   if (realtimeDebounce) clearTimeout(realtimeDebounce);
@@ -42,11 +208,12 @@ function scheduleRealtimeRefresh() {
   }, 260);
 }
 
-async function handleSession(displayName = null) {
+async function handleSession(displayName = null, { freshLogin = false } = {}) {
   const { data: { session } } = await supabase.auth.getSession();
 
   if (!session?.user) {
     unsubscribeRealtime();
+    stopIdleMonitor();
     state.user = null;
     state.member = null;
     state.authorized = false;
@@ -58,6 +225,7 @@ async function handleSession(displayName = null) {
   }
 
   state.user = session.user;
+  authNoticeMessage = null;
   hydrateUndoStack();
 
   const metaName = displayName || session.user.user_metadata?.display_name || null;
@@ -85,6 +253,11 @@ async function handleSession(displayName = null) {
     state.loading = false;
     renderApp();
   }
+
+  if (freshLogin) {
+    recordUserActivity(true);
+  }
+  startIdleMonitor();
 
   subscribeRealtime(
     () => scheduleRealtimeRefresh(),
@@ -179,7 +352,8 @@ function renderApp() {
     destroyDashboardCharts();
     renderAuthView(appRoot, {
       unauthorizedEmail,
-      onAuthSuccess: (name) => handleSession(name),
+      noticeMessage: authNoticeMessage,
+      onAuthSuccess: (name) => handleSession(name, { freshLogin: true }),
     });
     return;
   }
@@ -332,6 +506,9 @@ function renderApp() {
 
   document.getElementById('btn-signout')?.addEventListener('click', async () => {
     if (!confirm('로그아웃 하시겠습니까?')) return;
+    authNoticeMessage = null;
+    clearStoredActivity();
+    stopIdleMonitor();
     await supabase.auth.signOut();
     showToast('로그아웃되었습니다.', 'info');
   });

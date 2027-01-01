@@ -4,6 +4,16 @@ import { MONTHS, formatGBPShort, tagLabel } from './utils.js';
 
 export const MAX_UNDO_STEPS = 10;
 
+export const AUTO_LOGOUT_OPTIONS = [
+  { value: 5, label: '5분 미활동 시' },
+  { value: 10, label: '10분 미활동 시' },
+  { value: 15, label: '15분 미활동 시' },
+  { value: 30, label: '30분 미활동 시 (기본값 · 권장)' },
+  { value: 60, label: '1시간 미활동 시' },
+  { value: 120, label: '2시간 미활동 시' },
+  { value: 0, label: '사용 안 함 (끄기)' },
+];
+
 export const PERMISSION_PRESETS = {
   dashboard_only: {
     label: '대시보드만 읽기 (기본값)',
@@ -74,6 +84,7 @@ export const state = {
   // Workspace Settings
   workspaceSettings: {
     allow_open_signup: true,
+    auto_logout_minutes: 30,
   },
 
   // UI Navigation
