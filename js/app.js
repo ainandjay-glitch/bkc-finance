@@ -435,8 +435,8 @@ function renderApp() {
               ${AVAILABLE_YEARS.map(y => `<option value="${y}" ${y === state.selectedYear ? 'selected' : ''}>${y}</option>`).join('')}
             </select>
 
-            ${visibleTabs.length > 0 ? `
-              <button id="btn-export-excel" class="btn btn-excel btn-sm" title="권한 범위 내 Excel (.xlsx) 다운로드">
+            ${isAdmin() ? `
+              <button id="btn-export-excel" class="btn btn-excel btn-sm" title="관리자 전용: 전체 회계 내역 Excel (.xlsx) 다운로드">
                 <span>📥</span><span class="hide-xs">Excel</span>
               </button>
             ` : ''}

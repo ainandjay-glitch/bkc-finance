@@ -1,5 +1,6 @@
 import {
   state,
+  isAdmin,
   canReadTab,
   getMonthlyFinanceFlow,
   getBudgetSummary,
@@ -10,6 +11,10 @@ import {
 import { getQuarter, showToast, tagLabel, todayISO } from './utils.js';
 
 export function exportFullExcel() {
+  if (!isAdmin()) {
+    showToast('Excel 내보내기는 관리자(Admin)만 사용할 수 있습니다.', 'error');
+    return;
+  }
   if (typeof window.XLSX === 'undefined') {
     showToast('Excel 내보내기 라이브러리를 불러오는 중입니다. 잠시 후 다시 시도해 주세요.', 'error');
     return;

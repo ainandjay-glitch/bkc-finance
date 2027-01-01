@@ -568,29 +568,30 @@ export function renderSettingsView(container) {
         })()}
       </section>
 
-      <!-- 6. Backup & Excel Export -->
+      <!-- 6. Backup & Excel Export (Admin Only for Export/Restore) -->
       <section class="card">
         <div class="card-header">
           <div class="card-title-group">
             <span class="card-icon">📊</span>
-            <h2>Excel 내보내기 & 클라우드 동기화 정보</h2>
+            <h2>${admin ? 'Excel 내보내기 & 클라우드 동기화 정보' : '클라우드 동기화 정보'}</h2>
           </div>
         </div>
-        <div class="settings-two-col">
-          <div class="export-actions">
-            <button id="btn-settings-excel" class="btn btn-primary" style="width:100%;">📥 ${year}년 회계 내역 Excel (.xlsx) 다운로드</button>
-            <button id="btn-settings-json" class="btn btn-secondary" style="width:100%;">💾 JSON 원본 백업 다운로드</button>
-            ${admin ? `
+        <div class="${admin ? 'settings-two-col' : ''}">
+          ${admin ? `
+            <div class="export-actions">
+              <button id="btn-settings-excel" class="btn btn-primary" style="width:100%;">📥 ${year}년 회계 내역 Excel (.xlsx) 다운로드</button>
+              <button id="btn-settings-json" class="btn btn-secondary" style="width:100%;">💾 JSON 원본 백업 다운로드</button>
               <button id="btn-settings-restore-json" class="btn btn-restore" style="width:100%;">📤 JSON 백업 파일에서 복원 (Restore)</button>
               <input id="input-restore-json-file" type="file" accept=".json,application/json" class="hidden" />
-            ` : ''}
-          </div>
+            </div>
+          ` : ''}
           <div class="sync-info-box">
             <div><strong>내 계정:</strong> ${escapeHtml(getMemberDisplayName())} (${escapeHtml(state.user?.email || '')} · ${escapeHtml(getPermissionSummaryLabel(state.member))})</div>
             <div><strong>자동 로그아웃:</strong> ⏱️ ${escapeHtml(autoLogoutLabel)}</div>
             <div><strong>Supabase Cloud:</strong> bkc-finance (London eu-west-2)</div>
             <div><strong>실시간 동기화 상태:</strong> ${state.syncStatus === 'SUBSCRIBED' ? '🟢 실시간 연결됨' : '🟡 연결 확인 중'}</div>
             <div><strong>iPhone 16 앱 설치:</strong> Safari 공유 버튼 → <strong>홈 화면에 추가</strong></div>
+            ${!admin ? '<div><strong>파일 다운로드:</strong> 🔒 Excel 및 JSON 백업/복원은 관리자(Admin) 전용입니다.</div>' : ''}
           </div>
         </div>
       </section>
@@ -1059,6 +1060,10 @@ export function renderSettingsView(container) {
   });
 
   const downloadJsonBackup = (filenameSuffix = 'backup') => {
+    if (!isAdmin()) {
+      showToast('JSON 백업 다운로드는 관리자(Admin)만 사용할 수 있습니다.', 'error');
+      return;
+    }
     const backup = {
       app: 'BKC Finance',
       version: 1,
@@ -1082,13 +1087,13 @@ export function renderSettingsView(container) {
     URL.revokeObjectURL(url);
   };
 
-  document.getElementById('btn-settings-excel')?.addEventListener('click', exportFullExcel);
-  document.getElementById('btn-settings-json')?.addEventListener('click', () => {
-    downloadJsonBackup('backup');
-    showToast('JSON 백업 파일이 다운로드되었습니다.', 'success');
-  });
-
   if (admin) {
+    document.getElementById('btn-settings-excel')?.addEventListener('click', exportFullExcel);
+    document.getElementById('btn-settings-json')?.addEventListener('click', () => {
+      downloadJsonBackup('backup');
+      showToast('JSON 백업 파일이 다운로드되었습니다.', 'success');
+    });
+
     const restoreBtn = document.getElementById('btn-settings-restore-json');
     const fileInput = document.getElementById('input-restore-json-file');
 
