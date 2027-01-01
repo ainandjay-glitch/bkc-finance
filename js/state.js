@@ -91,6 +91,7 @@ export const state = {
   activeTab: 'dashboard',
   selectedYear: DEFAULT_YEAR,
   dashboardQuarter: 'all',
+  budgetTrackSort: 'name', // 'name' (code+name asc) | 'usage' (usedPct desc)
   incomeQuarter: 'all',
   incomeSearch: '',
   incomeBatchSort: 'date_asc',

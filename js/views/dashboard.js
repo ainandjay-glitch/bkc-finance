@@ -57,13 +57,16 @@ export function renderDashboardView(container) {
     ? flow
     : flow.filter(m => m.quarter === Number(state.dashboardQuarter));
 
+  const budgetSort = state.budgetTrackSort || 'name';
   const budgetedRows = budget.rows
     .filter(r => r.annualBudget > 0 || r.spent > 0)
     .sort((a, b) => {
-      // Surface over-budget and warning items first
-      const rank = s => (s === 'over' ? 0 : s === 'warning' ? 1 : s === 'ok' ? 2 : 3);
-      if (rank(a.status) !== rank(b.status)) return rank(a.status) - rank(b.status);
-      return b.usedPct - a.usedPct;
+      if (budgetSort === 'usage') {
+        const rank = s => (s === 'over' ? 0 : s === 'warning' ? 1 : s === 'ok' ? 2 : 3);
+        if (rank(a.status) !== rank(b.status)) return rank(a.status) - rank(b.status);
+        if (b.usedPct !== a.usedPct) return b.usedPct - a.usedPct;
+      }
+      return tagLabel(a.category).localeCompare(tagLabel(b.category), 'ko', { numeric: true, sensitivity: 'base' });
     });
 
   container.innerHTML = `
@@ -212,7 +215,13 @@ export function renderDashboardView(container) {
             <h2>${year} Budget Tracking</h2>
             <span class="card-hint">예산 대비 사용 현황 · 잔여 10% 이하 자동 경고</span>
           </div>
-          ${canOpenSettings ? '<button class="btn btn-sm btn-secondary" data-goto-tab="settings">예산 입력 / 수정</button>' : ''}
+          <div class="sheet-header-right">
+            <div class="filter-pills" role="group" aria-label="예산 정렬">
+              <button type="button" class="pill-tab ${budgetSort === 'name' ? 'active' : ''}" data-budget-sort="name">이름순 ↑</button>
+              <button type="button" class="pill-tab ${budgetSort === 'usage' ? 'active' : ''}" data-budget-sort="usage">사용률순</button>
+            </div>
+            ${canOpenSettings ? '<button class="btn btn-sm btn-secondary" data-goto-tab="settings">예산 입력 / 수정</button>' : ''}
+          </div>
         </div>
 
         ${budgetedRows.length === 0 ? `
@@ -314,6 +323,13 @@ export function renderDashboardView(container) {
   `;
 
   // Bind navigation & quarter tabs
+  container.querySelectorAll('[data-budget-sort]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.budgetTrackSort = btn.dataset.budgetSort;
+      notifyState();
+    });
+  });
+
   container.querySelectorAll('[data-dash-q]').forEach(btn => {
     btn.addEventListener('click', () => {
       state.dashboardQuarter = btn.dataset.dashQ === 'all' ? 'all' : Number(btn.dataset.dashQ);
