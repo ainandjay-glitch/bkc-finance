@@ -14,6 +14,7 @@ import {
   createDonor,
   copyDonorsFromYear,
   createOfferingType,
+  copyOfferingTypesFromYear,
 } from '../state.js';
 import {
   MONTHS,
@@ -316,8 +317,11 @@ function renderBatchDetailSheet(container, batch, { typeMap, donorMap, canWrite 
         <div class="detail-topbar-actions">
           ${canWrite ? `
             <button id="btn-edit-batch-meta" class="btn btn-secondary btn-sm">정보 수정</button>
-            <button id="btn-quick-add-type" class="btn btn-secondary btn-sm">+ 헌금 종류 추가</button>
+            <button id="btn-quick-add-type" class="btn btn-secondary btn-sm">+ ${state.selectedYear}년 헌금 종류 추가</button>
             <button id="btn-quick-add-donor" class="btn btn-secondary btn-sm">+ ${state.selectedYear}년 헌금자 추가</button>
+            ${activeOfferingTypes.length <= 1 && (state.offeringTypeCountsByYear?.[state.selectedYear - 1] || 0) > 0
+              ? `<button id="btn-income-copy-prev-ots" class="btn btn-restore btn-sm">📋 ${state.selectedYear - 1}년 헌금종류 복사</button>`
+              : ''}
             ${activeDonors.length <= 1 && (state.donorCountsByYear?.[state.selectedYear - 1] || 0) > 0
               ? `<button id="btn-income-copy-prev-donors" class="btn btn-restore btn-sm">📋 ${state.selectedYear - 1}년 명단 복사</button>`
               : ''}
@@ -442,6 +446,16 @@ function renderBatchDetailSheet(container, batch, { typeMap, donorMap, canWrite 
   document.getElementById('btn-edit-batch-meta')?.addEventListener('click', () => openNewBatchModal(batch));
   document.getElementById('btn-quick-add-donor')?.addEventListener('click', () => openQuickAddDonorModal());
   document.getElementById('btn-quick-add-type')?.addEventListener('click', () => openQuickAddOfferingTypeModal());
+  document.getElementById('btn-income-copy-prev-ots')?.addEventListener('click', async () => {
+    const prevYr = state.selectedYear - 1;
+    if (!confirm(`${prevYr}년 헌금 종류를 ${state.selectedYear}년으로 복사할까요?`)) return;
+    try {
+      const { copiedCount } = await copyOfferingTypesFromYear(prevYr, state.selectedYear);
+      showToast(`${prevYr}년 헌금 종류 ${copiedCount}종을 ${state.selectedYear}년으로 복사했습니다.`, 'success');
+    } catch (err) {
+      showToast(`복사 실패: ${err.message}`, 'error');
+    }
+  });
   document.getElementById('btn-income-copy-prev-donors')?.addEventListener('click', async () => {
     const prevYr = state.selectedYear - 1;
     if (!confirm(`${prevYr}년 헌금자 명단을 ${state.selectedYear}년으로 복사할까요?`)) return;
@@ -690,9 +704,10 @@ function openQuickAddDonorModal() {
 }
 
 function openQuickAddOfferingTypeModal() {
+  const yr = state.selectedYear;
   const close = openModal(`
     <div class="modal-header">
-      <h3>새 헌금 종류 추가</h3>
+      <h3>${yr}년 새 헌금 종류 추가</h3>
       <button class="btn-close" data-modal-close>✕</button>
     </div>
     <form id="quick-otype-form" class="form-stack">
@@ -732,8 +747,8 @@ function openQuickAddOfferingTypeModal() {
     const payment_method = document.getElementById('qot-method')?.value || 'deposit';
     const color = document.querySelector('input[name="qot-color"]:checked')?.value || '#e11d48';
     try {
-      await createOfferingType({ name, color, payment_method });
-      showToast(`"${name}" 헌금 종류가 추가되었습니다.`, 'success');
+      await createOfferingType({ name, color, payment_method, fiscal_year: yr });
+      showToast(`"${name}" 항목이 ${yr}년 헌금 종류에 추가되었습니다.`, 'success');
       close();
     } catch (err) {
       showToast(`추가 실패: ${err.message}`, 'error');

@@ -440,10 +440,10 @@ export function openExpenseModal(existing = null) {
       const curNotes = document.getElementById('em-notes')?.value || '';
 
       try {
-        const created = await createExpenseCategory({ code, name, color });
+        const created = await createExpenseCategory({ code, name, color, fiscal_year: state.selectedYear });
         selectedIds.add(created.id);
         showInlineNewCat = false;
-        showToast(`"${code}_${name}" 항목이 추가되어 바로 선택되었습니다.`, 'success');
+        showToast(`"${code}_${name}" 항목이 ${state.selectedYear}년 지출 코드에 추가되어 바로 선택되었습니다.`, 'success');
 
         // Re-render modal card keeping current inputs
         const card = document.querySelector('#active-modal-backdrop .modal-card');

@@ -111,11 +111,13 @@ export const state = {
 
   // Data from Supabase
   offeringTypes: [],
+  offeringTypeCountsByYear: {},
   donors: [],
   donorCountsByYear: {},
   incomeBatches: [],
   incomeItems: [],
   expenseCategories: [],
+  expenseCategoryCountsByYear: {},
   budgets: [],
   expenses: [],
   expenseLinks: [],
@@ -487,8 +489,12 @@ async function executeReverseOperation(entry) {
     if (action === 'create' && after_data?.id) {
       const { error } = await supabase.from('expense_categories').delete().eq('id', after_data.id);
       if (error) throw error;
+    } else if (action === 'create' && Array.isArray(after_data?.bulk_ids) && after_data.bulk_ids.length) {
+      const { error } = await supabase.from('expense_categories').delete().in('id', after_data.bulk_ids);
+      if (error) throw error;
     } else if (action === 'delete' && before_data) {
       const { error } = await supabase.from('expense_categories').insert({
+        fiscal_year: Number(before_data.fiscal_year || state.selectedYear),
         code: before_data.code,
         name: before_data.name,
         color: before_data.color || '#6366f1',
@@ -503,8 +509,14 @@ async function executeReverseOperation(entry) {
     if (action === 'create' && after_data?.id) {
       const { error } = await supabase.from('offering_types').delete().eq('id', after_data.id);
       if (error) throw error;
+    } else if (action === 'create' && Array.isArray(after_data?.bulk_names) && after_data.bulk_names.length) {
+      let q = supabase.from('offering_types').delete().in('name', after_data.bulk_names);
+      if (after_data.fiscal_year) q = q.eq('fiscal_year', Number(after_data.fiscal_year));
+      const { error } = await q;
+      if (error) throw error;
     } else if (action === 'delete' && before_data) {
       const { error } = await supabase.from('offering_types').insert({
+        fiscal_year: Number(before_data.fiscal_year || state.selectedYear),
         name: before_data.name,
         color: before_data.color || '#e11d48',
         payment_method: before_data.payment_method || 'deposit',
@@ -665,10 +677,12 @@ export async function loadAllData() {
   const [
     dashSummaryRes,
     offeringTypesRes,
+    offeringTypeYearsRes,
     donorsRes,
     donorYearsRes,
     incomeBatchesRes,
     expenseCatsRes,
+    expenseCatYearsRes,
     budgetsRes,
     expensesRes,
     logsRes,
@@ -677,7 +691,10 @@ export async function loadAllData() {
       ? supabase.rpc('get_dashboard_summary', { p_year: year })
       : Promise.resolve({ data: null, error: null }),
     (canInc || canSet)
-      ? supabase.from('offering_types').select('*').order('sort_order').order('name')
+      ? supabase.from('offering_types').select('*').eq('fiscal_year', year).order('sort_order').order('name')
+      : Promise.resolve({ data: [], error: null }),
+    (canInc || canSet)
+      ? supabase.from('offering_types').select('fiscal_year')
       : Promise.resolve({ data: [], error: null }),
     (canInc || canSet)
       ? supabase.from('donors').select('*').eq('fiscal_year', year).order('name')
@@ -689,7 +706,10 @@ export async function loadAllData() {
       ? supabase.from('income_batches').select('*').eq('fiscal_year', year).order('entry_date', { ascending: false }).order('id', { ascending: false })
       : Promise.resolve({ data: [], error: null }),
     (canDash || canExp || canSet)
-      ? supabase.from('expense_categories').select('*').order('code').order('name')
+      ? supabase.from('expense_categories').select('*').eq('fiscal_year', year).order('code').order('name')
+      : Promise.resolve({ data: [], error: null }),
+    (canDash || canExp || canSet)
+      ? supabase.from('expense_categories').select('fiscal_year')
       : Promise.resolve({ data: [], error: null }),
     (canDash || canExp || canSet)
       ? supabase.from('budgets').select('*').eq('fiscal_year', year)
@@ -703,8 +723,9 @@ export async function loadAllData() {
   ]);
 
   const errors = [
-    dashSummaryRes.error, offeringTypesRes.error, donorsRes.error, donorYearsRes.error,
-    incomeBatchesRes.error, expenseCatsRes.error,
+    dashSummaryRes.error, offeringTypesRes.error, offeringTypeYearsRes.error,
+    donorsRes.error, donorYearsRes.error, incomeBatchesRes.error,
+    expenseCatsRes.error, expenseCatYearsRes.error,
     budgetsRes.error, expensesRes.error, logsRes.error,
   ].filter(Boolean);
 
@@ -713,17 +734,23 @@ export async function loadAllData() {
     throw errors[0];
   }
 
+  const tallyYears = (rows) => {
+    const map = {};
+    for (const row of (rows || [])) {
+      const y = Number(row.fiscal_year);
+      if (y) map[y] = (map[y] || 0) + 1;
+    }
+    return map;
+  };
+
   state.dashboardSummary = dashSummaryRes.data || null;
   state.offeringTypes = offeringTypesRes.data || [];
+  state.offeringTypeCountsByYear = tallyYears(offeringTypeYearsRes.data);
   state.donors = donorsRes.data || [];
-  const countsByYear = {};
-  for (const row of (donorYearsRes.data || [])) {
-    const y = Number(row.fiscal_year);
-    if (y) countsByYear[y] = (countsByYear[y] || 0) + 1;
-  }
-  state.donorCountsByYear = countsByYear;
+  state.donorCountsByYear = tallyYears(donorYearsRes.data);
   state.incomeBatches = incomeBatchesRes.data || [];
   state.expenseCategories = expenseCatsRes.data || [];
+  state.expenseCategoryCountsByYear = tallyYears(expenseCatYearsRes.data);
   state.budgets = budgetsRes.data || [];
   state.expenses = expensesRes.data || [];
   state.activityLogs = logsRes.data || [];
@@ -1362,10 +1389,12 @@ export async function upsertBudgetsBatch(rows) {
   await loadAllData();
 }
 
-export async function createExpenseCategory({ code, name, color }) {
+export async function createExpenseCategory({ code, name, color, fiscal_year = state.selectedYear }) {
+  const yr = Number(fiscal_year || state.selectedYear);
   const { data, error } = await supabase
     .from('expense_categories')
     .insert({
+      fiscal_year: yr,
       code: code.trim(),
       name: name.trim(),
       color: color || '#6366f1',
@@ -1378,12 +1407,66 @@ export async function createExpenseCategory({ code, name, color }) {
     action: 'create',
     entity_type: 'expense_category',
     entity_id: data.id,
-    summary: `지출 코드 추가: ${data.code}_${data.name}`,
+    summary: `${yr}년 지출 코드 추가: ${data.code}_${data.name}`,
     after_data: data,
   });
 
   await loadAllData();
   return data;
+}
+
+export async function copyExpenseCategoriesFromYear(sourceYear, targetYear = state.selectedYear) {
+  const src = Number(sourceYear);
+  const dst = Number(targetYear);
+  if (!src || !dst || src === dst) return { copiedCount: 0, totalSource: 0 };
+
+  const { data: srcCats, error: srcErr } = await supabase
+    .from('expense_categories')
+    .select('code, name, color, sort_order, is_active')
+    .eq('fiscal_year', src)
+    .eq('is_active', true)
+    .order('code')
+    .order('name');
+  if (srcErr) throw srcErr;
+
+  const sourceList = srcCats || [];
+  if (sourceList.length === 0) return { copiedCount: 0, totalSource: 0 };
+
+  const { data: dstCats, error: dstErr } = await supabase
+    .from('expense_categories')
+    .select('code, name')
+    .eq('fiscal_year', dst);
+  if (dstErr) throw dstErr;
+
+  const existingKeys = new Set((dstCats || []).map(c => `${c.code}__${c.name}`));
+  const toInsert = sourceList
+    .filter(c => !existingKeys.has(`${c.code}__${c.name}`))
+    .map(c => ({
+      fiscal_year: dst,
+      code: c.code,
+      name: c.name,
+      color: c.color || '#6366f1',
+      sort_order: Number(c.sort_order || 0),
+      is_active: true,
+    }));
+
+  if (toInsert.length > 0) {
+    const { data: inserted, error: insErr } = await supabase
+      .from('expense_categories')
+      .upsert(toInsert, { onConflict: 'fiscal_year,code,name', ignoreDuplicates: true })
+      .select('id');
+    if (insErr) throw insErr;
+
+    await recordAuditAndUndo({
+      action: 'create',
+      entity_type: 'expense_category',
+      summary: `${src}년 → ${dst}년 지출 코드 항목 복사 (${toInsert.length}개 추가)`,
+      after_data: { fiscal_year: dst, bulk_ids: (inserted || []).map(r => r.id) },
+    });
+  }
+
+  await loadAllData();
+  return { copiedCount: toInsert.length, totalSource: sourceList.length };
 }
 
 export async function deleteExpenseCategory(id) {
@@ -1395,14 +1478,15 @@ export async function deleteExpenseCategory(id) {
     action: 'delete',
     entity_type: 'expense_category',
     entity_id: id,
-    summary: `지출 코드 삭제: ${prev ? tagLabel(prev) : id}`,
+    summary: `${prev?.fiscal_year || state.selectedYear}년 지출 코드 삭제: ${prev ? tagLabel(prev) : id}`,
     before_data: prev || null,
   });
 
   await loadAllData();
 }
 
-export async function createOfferingType({ name, color, payment_method }) {
+export async function createOfferingType({ name, color, payment_method, fiscal_year = state.selectedYear }) {
+  const yr = Number(fiscal_year || state.selectedYear);
   const trimmed = name.trim();
   const low = trimmed.toLowerCase();
   const inferred = payment_method
@@ -1411,9 +1495,16 @@ export async function createOfferingType({ name, color, payment_method }) {
       : (low.includes('현금') || low.includes('cash'))
         ? 'cash'
         : 'deposit');
+  const maxOrder = state.offeringTypes.reduce((m, o) => Math.max(m, Number(o.sort_order || 0)), 0);
   const { data, error } = await supabase
     .from('offering_types')
-    .insert({ name: trimmed, color: color || '#e11d48', payment_method: inferred })
+    .insert({
+      fiscal_year: yr,
+      name: trimmed,
+      color: color || '#e11d48',
+      payment_method: inferred,
+      sort_order: maxOrder + 1,
+    })
     .select()
     .single();
   if (error) throw error;
@@ -1422,12 +1513,65 @@ export async function createOfferingType({ name, color, payment_method }) {
     action: 'create',
     entity_type: 'offering_type',
     entity_id: data.id,
-    summary: `헌금 종류 추가: ${data.name}`,
+    summary: `${yr}년 헌금 종류 추가: ${data.name}`,
     after_data: data,
   });
 
   await loadAllData();
   return data;
+}
+
+export async function copyOfferingTypesFromYear(sourceYear, targetYear = state.selectedYear) {
+  const src = Number(sourceYear);
+  const dst = Number(targetYear);
+  if (!src || !dst || src === dst) return { copiedCount: 0, totalSource: 0 };
+
+  const { data: srcTypes, error: srcErr } = await supabase
+    .from('offering_types')
+    .select('name, color, sort_order, payment_method, is_active')
+    .eq('fiscal_year', src)
+    .eq('is_active', true)
+    .order('sort_order')
+    .order('name');
+  if (srcErr) throw srcErr;
+
+  const sourceList = srcTypes || [];
+  if (sourceList.length === 0) return { copiedCount: 0, totalSource: 0 };
+
+  const { data: dstTypes, error: dstErr } = await supabase
+    .from('offering_types')
+    .select('name')
+    .eq('fiscal_year', dst);
+  if (dstErr) throw dstErr;
+
+  const existingNames = new Set((dstTypes || []).map(o => o.name));
+  const toInsert = sourceList
+    .filter(o => !existingNames.has(o.name))
+    .map(o => ({
+      fiscal_year: dst,
+      name: o.name,
+      color: o.color || '#e11d48',
+      sort_order: Number(o.sort_order || 0),
+      payment_method: o.payment_method || 'deposit',
+      is_active: true,
+    }));
+
+  if (toInsert.length > 0) {
+    const { error: insErr } = await supabase
+      .from('offering_types')
+      .upsert(toInsert, { onConflict: 'fiscal_year,name', ignoreDuplicates: true });
+    if (insErr) throw insErr;
+
+    await recordAuditAndUndo({
+      action: 'create',
+      entity_type: 'offering_type',
+      summary: `${src}년 → ${dst}년 헌금 종류 복사 (${toInsert.length}종 추가)`,
+      after_data: { fiscal_year: dst, bulk_names: toInsert.map(r => r.name) },
+    });
+  }
+
+  await loadAllData();
+  return { copiedCount: toInsert.length, totalSource: sourceList.length };
 }
 
 export async function deleteOfferingType(id) {
@@ -1439,7 +1583,7 @@ export async function deleteOfferingType(id) {
     action: 'delete',
     entity_type: 'offering_type',
     entity_id: id,
-    summary: `헌금 종류 삭제: ${prev?.name || id}`,
+    summary: `${prev?.fiscal_year || state.selectedYear}년 헌금 종류 삭제: ${prev?.name || id}`,
     before_data: prev || null,
   });
 
@@ -1687,11 +1831,12 @@ export async function restoreFromJsonBackup(rawBackup, { mode = 'merge' } = {}) 
     skippedDuplicates: 0,
   };
 
-  // 1. Upsert offering_types & build oldId -> newId map
+  // 1. Upsert offering_types for target fiscal year & build oldId -> newId map
   if (backup.offeringTypes.length > 0) {
     const otRows = backup.offeringTypes
       .filter(o => o && o.name)
       .map(o => ({
+        fiscal_year: Number(o.fiscal_year || year),
         name: String(o.name).trim(),
         color: o.color || '#e11d48',
         sort_order: Number(o.sort_order || 0),
@@ -1703,12 +1848,15 @@ export async function restoreFromJsonBackup(rawBackup, { mode = 'merge' } = {}) 
     if (otRows.length) {
       const { error } = await supabase
         .from('offering_types')
-        .upsert(otRows, { onConflict: 'name' });
+        .upsert(otRows, { onConflict: 'fiscal_year,name' });
       if (error) throw error;
       stats.offeringTypes = otRows.length;
     }
   }
-  const { data: liveOTs, error: otFetchErr } = await supabase.from('offering_types').select('*');
+  const { data: liveOTs, error: otFetchErr } = await supabase
+    .from('offering_types')
+    .select('*')
+    .eq('fiscal_year', year);
   if (otFetchErr) throw otFetchErr;
   const liveOTByName = new Map((liveOTs || []).map(o => [o.name, o.id]));
   const otIdMap = new Map();
@@ -1749,11 +1897,12 @@ export async function restoreFromJsonBackup(rawBackup, { mode = 'merge' } = {}) 
     }
   }
 
-  // 3. Upsert expense_categories & build oldId -> newId map
+  // 3. Upsert expense_categories for target fiscal year & build oldId -> newId map
   if (backup.expenseCategories.length > 0) {
     const catRows = backup.expenseCategories
       .filter(c => c && c.code && c.name)
       .map(c => ({
+        fiscal_year: Number(c.fiscal_year || year),
         code: String(c.code).trim(),
         name: String(c.name).trim(),
         color: c.color || '#6366f1',
@@ -1763,12 +1912,15 @@ export async function restoreFromJsonBackup(rawBackup, { mode = 'merge' } = {}) 
     if (catRows.length) {
       const { error } = await supabase
         .from('expense_categories')
-        .upsert(catRows, { onConflict: 'code,name' });
+        .upsert(catRows, { onConflict: 'fiscal_year,code,name' });
       if (error) throw error;
       stats.expenseCategories = catRows.length;
     }
   }
-  const { data: liveCats, error: catFetchErr } = await supabase.from('expense_categories').select('*');
+  const { data: liveCats, error: catFetchErr } = await supabase
+    .from('expense_categories')
+    .select('*')
+    .eq('fiscal_year', year);
   if (catFetchErr) throw catFetchErr;
   const liveCatByKey = new Map((liveCats || []).map(c => [`${c.code}__${c.name}`, c.id]));
   const catIdMap = new Map();

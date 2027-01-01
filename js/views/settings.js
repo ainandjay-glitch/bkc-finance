@@ -14,8 +14,10 @@ import {
   notifyState,
   upsertBudgetsBatch,
   createExpenseCategory,
+  copyExpenseCategoriesFromYear,
   deleteExpenseCategory,
   createOfferingType,
+  copyOfferingTypesFromYear,
   deleteOfferingType,
   createDonor,
   bulkCreateDonors,
@@ -305,16 +307,33 @@ export function renderSettingsView(container) {
         </div>
       </section>
 
-      <!-- 3. Expense Categories & Offering Types -->
+      <!-- 3. Expense Categories & Offering Types (Per Fiscal Year!) -->
       <div class="settings-two-col">
         <section class="card">
           <div class="card-header">
             <div class="card-title-group">
               <span class="card-icon">🏷️</span>
-              <h2>지출 코드 · 항목 관리</h2>
+              <h2>${year}년 지출 코드 · 항목 (${state.expenseCategories.length}개)</h2>
             </div>
+            ${(() => {
+              if (!canWriteSettings) return '';
+              const otherYears = Object.entries(state.expenseCategoryCountsByYear || {})
+                .map(([y, cnt]) => ({ y: Number(y), cnt: Number(cnt) }))
+                .filter(item => item.y !== year && item.cnt > 0)
+                .sort((a, b) => b.y - a.y);
+              if (otherYears.length === 0) return '';
+              const defaultSrc = otherYears.find(o => o.y === year - 1)?.y || otherYears[0].y;
+              return `
+                <div class="copy-donors-bar">
+                  <select id="select-copy-cat-year" class="filter-select" style="height:32px;min-width:130px;">
+                    ${otherYears.map(o => `<option value="${o.y}" ${o.y === defaultSrc ? 'selected' : ''}>${o.y}년 (${o.cnt}개)</option>`).join('')}
+                  </select>
+                  <button type="button" id="btn-copy-cats-year" class="btn btn-secondary btn-sm">📋 복사</button>
+                </div>
+              `;
+            })()}
           </div>
-          <p class="section-desc">코드와 항목을 추가하면 지출 입력의 다중 선택(Select) 목록에 즉시 반영됩니다.</p>
+          <p class="section-desc">연도별 독립 관리 · ${year}년 지출 입력 다중 선택(Select) 및 예산에 반영됩니다.</p>
           ${canWriteSettings ? `
             <form id="add-exp-cat-form" class="inline-form-stack">
               <div class="form-row-inline">
@@ -334,12 +353,14 @@ export function renderSettingsView(container) {
           ` : ''}
 
           <div class="chip-list">
-            ${state.expenseCategories.map(c => `
-              <div class="manage-chip">
-                ${renderPill(tagLabel(c), c.color)}
-                ${canWriteSettings ? `<button class="chip-del" data-del-exp-cat="${c.id}" title="삭제">✕</button>` : ''}
-              </div>
-            `).join('')}
+            ${state.expenseCategories.length === 0
+              ? `<div class="empty-state-compact" style="width:100%;">아직 ${year}년 지출 코드가 비어 있습니다. 우측 상단 <strong>복사</strong>로 이전 연도 코드를 가져올 수 있습니다.</div>`
+              : state.expenseCategories.map(c => `
+                <div class="manage-chip">
+                  ${renderPill(tagLabel(c), c.color)}
+                  ${canWriteSettings ? `<button class="chip-del" data-del-exp-cat="${c.id}" title="${year}년에서 삭제">✕</button>` : ''}
+                </div>
+              `).join('')}
           </div>
         </section>
 
@@ -347,10 +368,27 @@ export function renderSettingsView(container) {
           <div class="card-header">
             <div class="card-title-group">
               <span class="card-icon">💚</span>
-              <h2>헌금 종류 관리</h2>
+              <h2>${year}년 헌금 종류 (${state.offeringTypes.length}종)</h2>
             </div>
+            ${(() => {
+              if (!canWriteSettings) return '';
+              const otherYears = Object.entries(state.offeringTypeCountsByYear || {})
+                .map(([y, cnt]) => ({ y: Number(y), cnt: Number(cnt) }))
+                .filter(item => item.y !== year && item.cnt > 0)
+                .sort((a, b) => b.y - a.y);
+              if (otherYears.length === 0) return '';
+              const defaultSrc = otherYears.find(o => o.y === year - 1)?.y || otherYears[0].y;
+              return `
+                <div class="copy-donors-bar">
+                  <select id="select-copy-ot-year" class="filter-select" style="height:32px;min-width:130px;">
+                    ${otherYears.map(o => `<option value="${o.y}" ${o.y === defaultSrc ? 'selected' : ''}>${o.y}년 (${o.cnt}종)</option>`).join('')}
+                  </select>
+                  <button type="button" id="btn-copy-ots-year" class="btn btn-secondary btn-sm">📋 복사</button>
+                </div>
+              `;
+            })()}
           </div>
-          <p class="section-desc">수입 탭의 헌금 Select 드롭다운 항목을 관리합니다.</p>
+          <p class="section-desc">연도별 독립 관리 · ${year}년 수입 탭 헌금 Select 드롭다운에 반영됩니다.</p>
           ${canWriteSettings ? `
             <form id="add-offering-type-form" class="inline-form-stack">
               <div class="form-row-inline">
@@ -374,12 +412,14 @@ export function renderSettingsView(container) {
           ` : ''}
 
           <div class="chip-list">
-            ${state.offeringTypes.map(ot => `
-              <div class="manage-chip">
-                ${renderPill(ot.name, ot.color)}
-                ${canWriteSettings ? `<button class="chip-del" data-del-ot="${ot.id}" title="삭제">✕</button>` : ''}
-              </div>
-            `).join('')}
+            ${state.offeringTypes.length === 0
+              ? `<div class="empty-state-compact" style="width:100%;">아직 ${year}년 헌금 종류가 비어 있습니다. 우측 상단 <strong>복사</strong>로 이전 연도 항목을 가져올 수 있습니다.</div>`
+              : state.offeringTypes.map(ot => `
+                <div class="manage-chip">
+                  ${renderPill(ot.name, ot.color)}
+                  ${canWriteSettings ? `<button class="chip-del" data-del-ot="${ot.id}" title="${year}년에서 삭제">✕</button>` : ''}
+                </div>
+              `).join('')}
           </div>
         </section>
       </div>
@@ -842,14 +882,58 @@ export function renderSettingsView(container) {
     }
   });
 
+  document.getElementById('btn-copy-cats-year')?.addEventListener('click', async () => {
+    const srcYear = Number(document.getElementById('select-copy-cat-year')?.value);
+    if (!srcYear) return;
+    if (!confirm(`${srcYear}년 지출 코드·항목을 ${year}년으로 복사할까요?`)) return;
+    const btn = document.getElementById('btn-copy-cats-year');
+    btn.disabled = true;
+    btn.textContent = '복사 중...';
+    try {
+      const { copiedCount } = await copyExpenseCategoriesFromYear(srcYear, year);
+      showToast(
+        copiedCount > 0
+          ? `${srcYear}년 지출 코드 ${copiedCount}개를 ${year}년으로 복사했습니다.`
+          : `${srcYear}년 지출 코드가 이미 ${year}년에 모두 등록되어 있습니다.`,
+        copiedCount > 0 ? 'success' : 'info'
+      );
+    } catch (err) {
+      showToast(`복사 실패: ${err.message}`, 'error');
+      btn.disabled = false;
+      btn.textContent = '📋 복사';
+    }
+  });
+
+  document.getElementById('btn-copy-ots-year')?.addEventListener('click', async () => {
+    const srcYear = Number(document.getElementById('select-copy-ot-year')?.value);
+    if (!srcYear) return;
+    if (!confirm(`${srcYear}년 헌금 종류를 ${year}년으로 복사할까요?`)) return;
+    const btn = document.getElementById('btn-copy-ots-year');
+    btn.disabled = true;
+    btn.textContent = '복사 중...';
+    try {
+      const { copiedCount } = await copyOfferingTypesFromYear(srcYear, year);
+      showToast(
+        copiedCount > 0
+          ? `${srcYear}년 헌금 종류 ${copiedCount}종을 ${year}년으로 복사했습니다.`
+          : `${srcYear}년 헌금 종류가 이미 ${year}년에 모두 등록되어 있습니다.`,
+        copiedCount > 0 ? 'success' : 'info'
+      );
+    } catch (err) {
+      showToast(`복사 실패: ${err.message}`, 'error');
+      btn.disabled = false;
+      btn.textContent = '📋 복사';
+    }
+  });
+
   document.getElementById('add-exp-cat-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const code = document.getElementById('set-cat-code').value.trim();
     const name = document.getElementById('set-cat-name').value.trim();
     const color = document.querySelector('input[name="set-cat-color"]:checked')?.value || '#6366f1';
     try {
-      await createExpenseCategory({ code, name, color });
-      showToast(`"${code}_${name}" 지출 항목이 추가되었습니다.`, 'success');
+      await createExpenseCategory({ code, name, color, fiscal_year: year });
+      showToast(`"${code}_${name}" 항목이 ${year}년 지출 코드에 추가되었습니다.`, 'success');
     } catch (err) {
       showToast(`추가 실패: ${err.message}`, 'error');
     }
@@ -857,10 +941,10 @@ export function renderSettingsView(container) {
 
   container.querySelectorAll('[data-del-exp-cat]').forEach(btn => {
     btn.addEventListener('click', async () => {
-      if (!confirm('이 지출 코드 항목을 삭제할까요? 연결된 예산도 함께 삭제됩니다.')) return;
+      if (!confirm(`이 지출 코드 항목을 ${year}년에서만 삭제할까요? (다른 연도 코드와 예산에는 영향이 없습니다)`)) return;
       try {
         await deleteExpenseCategory(Number(btn.dataset.delExpCat));
-        showToast('지출 항목이 삭제되었습니다.', 'info');
+        showToast(`${year}년 지출 항목이 삭제되었습니다.`, 'info');
       } catch (err) {
         showToast(`삭제 실패: ${err.message}`, 'error');
       }
@@ -873,8 +957,8 @@ export function renderSettingsView(container) {
     const payment_method = document.getElementById('set-ot-method')?.value || 'deposit';
     const color = document.querySelector('input[name="set-ot-color"]:checked')?.value || '#e11d48';
     try {
-      await createOfferingType({ name, color, payment_method });
-      showToast(`"${name}" 헌금 종류가 추가되었습니다.`, 'success');
+      await createOfferingType({ name, color, payment_method, fiscal_year: year });
+      showToast(`"${name}" 항목이 ${year}년 헌금 종류에 추가되었습니다.`, 'success');
     } catch (err) {
       showToast(`추가 실패: ${err.message}`, 'error');
     }
@@ -882,10 +966,10 @@ export function renderSettingsView(container) {
 
   container.querySelectorAll('[data-del-ot]').forEach(btn => {
     btn.addEventListener('click', async () => {
-      if (!confirm('이 헌금 종류를 삭제할까요?')) return;
+      if (!confirm(`이 헌금 종류를 ${year}년에서만 삭제할까요? (다른 연도에는 영향을 주지 않습니다)`)) return;
       try {
         await deleteOfferingType(Number(btn.dataset.delOt));
-        showToast('삭제되었습니다.', 'info');
+        showToast(`${year}년 헌금 종류에서 삭제되었습니다.`, 'info');
       } catch (err) {
         showToast(`삭제 실패: ${err.message}`, 'error');
       }
