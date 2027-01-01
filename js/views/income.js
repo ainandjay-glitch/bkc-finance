@@ -12,6 +12,7 @@ import {
   updateIncomeItem,
   deleteIncomeItem,
   createDonor,
+  copyDonorsFromYear,
   createOfferingType,
 } from '../state.js';
 import {
@@ -316,7 +317,10 @@ function renderBatchDetailSheet(container, batch, { typeMap, donorMap, canWrite 
           ${canWrite ? `
             <button id="btn-edit-batch-meta" class="btn btn-secondary btn-sm">정보 수정</button>
             <button id="btn-quick-add-type" class="btn btn-secondary btn-sm">+ 헌금 종류 추가</button>
-            <button id="btn-quick-add-donor" class="btn btn-secondary btn-sm">+ 헌금자 추가</button>
+            <button id="btn-quick-add-donor" class="btn btn-secondary btn-sm">+ ${state.selectedYear}년 헌금자 추가</button>
+            ${activeDonors.length <= 1 && (state.donorCountsByYear?.[state.selectedYear - 1] || 0) > 0
+              ? `<button id="btn-income-copy-prev-donors" class="btn btn-restore btn-sm">📋 ${state.selectedYear - 1}년 명단 복사</button>`
+              : ''}
           ` : '<span class="badge badge-neutral">👁️ 읽기 전용</span>'}
         </div>
       </div>
@@ -384,7 +388,7 @@ function renderBatchDetailSheet(container, batch, { typeMap, donorMap, canWrite 
               </select>
             </div>
             <div class="inline-field">
-              <label>헌금 드린 사람</label>
+              <label>${state.selectedYear}년 헌금 드린 사람</label>
               <select id="new-item-donor" required>
                 <option value="">선택하세요...</option>
                 ${activeDonors.map(d => `<option value="${d.id}">${escapeHtml(d.name)}</option>`).join('')}
@@ -438,6 +442,16 @@ function renderBatchDetailSheet(container, batch, { typeMap, donorMap, canWrite 
   document.getElementById('btn-edit-batch-meta')?.addEventListener('click', () => openNewBatchModal(batch));
   document.getElementById('btn-quick-add-donor')?.addEventListener('click', () => openQuickAddDonorModal());
   document.getElementById('btn-quick-add-type')?.addEventListener('click', () => openQuickAddOfferingTypeModal());
+  document.getElementById('btn-income-copy-prev-donors')?.addEventListener('click', async () => {
+    const prevYr = state.selectedYear - 1;
+    if (!confirm(`${prevYr}년 헌금자 명단을 ${state.selectedYear}년으로 복사할까요?`)) return;
+    try {
+      const { copiedCount } = await copyDonorsFromYear(prevYr, state.selectedYear);
+      showToast(`${prevYr}년 명단에서 ${copiedCount}명을 ${state.selectedYear}년으로 복사했습니다.`, 'success');
+    } catch (err) {
+      showToast(`명단 복사 실패: ${err.message}`, 'error');
+    }
+  });
 
   container.querySelectorAll('[data-item-sort]').forEach(btn => {
     btn.addEventListener('click', () => {
@@ -639,9 +653,10 @@ function openEditItemModal(item) {
 }
 
 function openQuickAddDonorModal() {
+  const yr = state.selectedYear;
   const close = openModal(`
     <div class="modal-header">
-      <h3>새 헌금자 추가</h3>
+      <h3>${yr}년 새 헌금자 추가</h3>
       <button class="btn-close" data-modal-close>✕</button>
     </div>
     <form id="quick-donor-form" class="form-stack">
@@ -655,7 +670,7 @@ function openQuickAddDonorModal() {
       </div>
       <div class="modal-footer">
         <button type="button" class="btn btn-ghost" data-modal-close>취소</button>
-        <button type="submit" class="btn btn-primary">목록에 추가</button>
+        <button type="submit" class="btn btn-primary">${yr}년 목록에 추가</button>
       </div>
     </form>
   `, { maxWidth: '420px' });
@@ -665,8 +680,8 @@ function openQuickAddDonorModal() {
     const name = document.getElementById('qd-name').value.trim();
     const note = document.getElementById('qd-note').value.trim();
     try {
-      await createDonor({ name, note });
-      showToast(`"${name}" 님이 헌금자 선택 목록에 추가되었습니다.`, 'success');
+      await createDonor({ name, note, fiscal_year: yr });
+      showToast(`"${name}" 님이 ${yr}년 헌금자 선택 목록에 추가되었습니다.`, 'success');
       close();
     } catch (err) {
       showToast(`추가 실패: ${err.message}`, 'error');

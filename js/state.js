@@ -112,6 +112,7 @@ export const state = {
   // Data from Supabase
   offeringTypes: [],
   donors: [],
+  donorCountsByYear: {},
   incomeBatches: [],
   incomeItems: [],
   expenseCategories: [],
@@ -519,10 +520,15 @@ async function executeReverseOperation(entry) {
       const { error } = await supabase.from('donors').delete().eq('id', after_data.id);
       if (error) throw error;
     } else if (action === 'create' && Array.isArray(after_data?.bulk_names)) {
-      const { error } = await supabase.from('donors').delete().in('name', after_data.bulk_names);
+      let q = supabase.from('donors').delete().in('name', after_data.bulk_names);
+      if (after_data.fiscal_year) {
+        q = q.eq('fiscal_year', Number(after_data.fiscal_year));
+      }
+      const { error } = await q;
       if (error) throw error;
     } else if (action === 'delete' && before_data) {
       const { error } = await supabase.from('donors').insert({
+        fiscal_year: Number(before_data.fiscal_year || state.selectedYear),
         name: before_data.name,
         note: before_data.note || null,
       });
@@ -660,6 +666,7 @@ export async function loadAllData() {
     dashSummaryRes,
     offeringTypesRes,
     donorsRes,
+    donorYearsRes,
     incomeBatchesRes,
     expenseCatsRes,
     budgetsRes,
@@ -673,7 +680,10 @@ export async function loadAllData() {
       ? supabase.from('offering_types').select('*').order('sort_order').order('name')
       : Promise.resolve({ data: [], error: null }),
     (canInc || canSet)
-      ? supabase.from('donors').select('*').order('name')
+      ? supabase.from('donors').select('*').eq('fiscal_year', year).order('name')
+      : Promise.resolve({ data: [], error: null }),
+    (canInc || canSet)
+      ? supabase.from('donors').select('fiscal_year')
       : Promise.resolve({ data: [], error: null }),
     canInc
       ? supabase.from('income_batches').select('*').eq('fiscal_year', year).order('entry_date', { ascending: false }).order('id', { ascending: false })
@@ -693,7 +703,7 @@ export async function loadAllData() {
   ]);
 
   const errors = [
-    dashSummaryRes.error, offeringTypesRes.error, donorsRes.error,
+    dashSummaryRes.error, offeringTypesRes.error, donorsRes.error, donorYearsRes.error,
     incomeBatchesRes.error, expenseCatsRes.error,
     budgetsRes.error, expensesRes.error, logsRes.error,
   ].filter(Boolean);
@@ -706,6 +716,12 @@ export async function loadAllData() {
   state.dashboardSummary = dashSummaryRes.data || null;
   state.offeringTypes = offeringTypesRes.data || [];
   state.donors = donorsRes.data || [];
+  const countsByYear = {};
+  for (const row of (donorYearsRes.data || [])) {
+    const y = Number(row.fiscal_year);
+    if (y) countsByYear[y] = (countsByYear[y] || 0) + 1;
+  }
+  state.donorCountsByYear = countsByYear;
   state.incomeBatches = incomeBatchesRes.data || [];
   state.expenseCategories = expenseCatsRes.data || [];
   state.budgets = budgetsRes.data || [];
@@ -1430,10 +1446,11 @@ export async function deleteOfferingType(id) {
   await loadAllData();
 }
 
-export async function createDonor({ name, note = '' }) {
+export async function createDonor({ name, note = '', fiscal_year = state.selectedYear }) {
+  const yr = Number(fiscal_year || state.selectedYear);
   const { data, error } = await supabase
     .from('donors')
-    .insert({ name: name.trim(), note: note.trim() || null })
+    .insert({ fiscal_year: yr, name: name.trim(), note: note.trim() || null })
     .select()
     .single();
   if (error) throw error;
@@ -1442,7 +1459,7 @@ export async function createDonor({ name, note = '' }) {
     action: 'create',
     entity_type: 'donor',
     entity_id: data.id,
-    summary: `헌금자 추가: ${data.name}`,
+    summary: `${yr}년 헌금자 추가: ${data.name}`,
     after_data: data,
   });
 
@@ -1450,29 +1467,80 @@ export async function createDonor({ name, note = '' }) {
   return data;
 }
 
-export async function bulkCreateDonors(names) {
+export async function bulkCreateDonors(names, fiscal_year = state.selectedYear) {
+  const yr = Number(fiscal_year || state.selectedYear);
   const existingSet = new Set(state.donors.map(d => d.name));
   const cleaned = [...new Set(names.map(n => n.trim()).filter(Boolean))];
   const newlyAdded = cleaned.filter(n => !existingSet.has(n));
   if (!cleaned.length) return 0;
 
-  const rows = cleaned.map(name => ({ name }));
+  const rows = cleaned.map(name => ({ fiscal_year: yr, name }));
   const { error } = await supabase
     .from('donors')
-    .upsert(rows, { onConflict: 'name', ignoreDuplicates: true });
+    .upsert(rows, { onConflict: 'fiscal_year,name', ignoreDuplicates: true });
   if (error) throw error;
 
   if (newlyAdded.length > 0) {
     await recordAuditAndUndo({
       action: 'create',
       entity_type: 'donor',
-      summary: `헌금자 일괄 추가 (${newlyAdded.length}명): ${newlyAdded.slice(0, 4).join(', ')}${newlyAdded.length > 4 ? ' 외' : ''}`,
-      after_data: { bulk_names: newlyAdded },
+      summary: `${yr}년 헌금자 일괄 추가 (${newlyAdded.length}명): ${newlyAdded.slice(0, 4).join(', ')}${newlyAdded.length > 4 ? ' 외' : ''}`,
+      after_data: { fiscal_year: yr, bulk_names: newlyAdded },
     });
   }
 
   await loadAllData();
-  return cleaned.length;
+  return newlyAdded.length;
+}
+
+export async function copyDonorsFromYear(sourceYear, targetYear = state.selectedYear) {
+  const src = Number(sourceYear);
+  const dst = Number(targetYear);
+  if (!src || !dst || src === dst) return { copiedCount: 0, totalSource: 0 };
+
+  const { data: srcDonors, error: srcErr } = await supabase
+    .from('donors')
+    .select('name, note, is_active')
+    .eq('fiscal_year', src)
+    .eq('is_active', true)
+    .order('name');
+  if (srcErr) throw srcErr;
+
+  const sourceList = srcDonors || [];
+  if (sourceList.length === 0) return { copiedCount: 0, totalSource: 0 };
+
+  const { data: dstDonors, error: dstErr } = await supabase
+    .from('donors')
+    .select('name')
+    .eq('fiscal_year', dst);
+  if (dstErr) throw dstErr;
+
+  const existingSet = new Set((dstDonors || []).map(d => d.name));
+  const toInsert = sourceList
+    .filter(d => !existingSet.has(d.name))
+    .map(d => ({
+      fiscal_year: dst,
+      name: d.name,
+      note: d.note || null,
+      is_active: true,
+    }));
+
+  if (toInsert.length > 0) {
+    const { error: insErr } = await supabase
+      .from('donors')
+      .upsert(toInsert, { onConflict: 'fiscal_year,name', ignoreDuplicates: true });
+    if (insErr) throw insErr;
+
+    await recordAuditAndUndo({
+      action: 'create',
+      entity_type: 'donor',
+      summary: `${src}년 → ${dst}년 헌금자 명단 복사 (${toInsert.length}명 추가)`,
+      after_data: { fiscal_year: dst, bulk_names: toInsert.map(r => r.name) },
+    });
+  }
+
+  await loadAllData();
+  return { copiedCount: toInsert.length, totalSource: sourceList.length };
 }
 
 export async function deleteDonor(id) {
@@ -1484,7 +1552,7 @@ export async function deleteDonor(id) {
     action: 'delete',
     entity_type: 'donor',
     entity_id: id,
-    summary: `헌금자 삭제: ${prev?.name || id}`,
+    summary: `${prev?.fiscal_year || state.selectedYear}년 헌금자 삭제: ${prev?.name || id}`,
     before_data: prev || null,
   });
 
@@ -1650,11 +1718,12 @@ export async function restoreFromJsonBackup(rawBackup, { mode = 'merge' } = {}) 
     }
   }
 
-  // 2. Upsert donors & build oldId -> newId map
+  // 2. Upsert donors for target fiscal year & build oldId -> newId map
   if (backup.donors.length > 0) {
     const donorRows = backup.donors
       .filter(d => d && d.name)
       .map(d => ({
+        fiscal_year: Number(d.fiscal_year || year),
         name: String(d.name).trim(),
         note: d.note || null,
         is_active: d.is_active !== false,
@@ -1662,12 +1731,15 @@ export async function restoreFromJsonBackup(rawBackup, { mode = 'merge' } = {}) 
     if (donorRows.length) {
       const { error } = await supabase
         .from('donors')
-        .upsert(donorRows, { onConflict: 'name' });
+        .upsert(donorRows, { onConflict: 'fiscal_year,name' });
       if (error) throw error;
       stats.donors = donorRows.length;
     }
   }
-  const { data: liveDonors, error: dnFetchErr } = await supabase.from('donors').select('*');
+  const { data: liveDonors, error: dnFetchErr } = await supabase
+    .from('donors')
+    .select('*')
+    .eq('fiscal_year', year);
   if (dnFetchErr) throw dnFetchErr;
   const liveDonorByName = new Map((liveDonors || []).map(d => [d.name, d.id]));
   const donorIdMap = new Map();

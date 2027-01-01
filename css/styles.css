@@ -2334,3 +2334,20 @@ html, body, .app-shell {
   color: var(--text-muted);
   margin-top: 2px;
 }
+
+/* Per-Year Donor Copy Bar */
+.copy-donors-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+@media (max-width: 640px) {
+  .copy-donors-bar {
+    width: 100%;
+  }
+  .copy-donors-bar select {
+    flex: 1;
+    min-width: 0 !important;
+  }
+}

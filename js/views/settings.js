@@ -19,6 +19,7 @@ import {
   deleteOfferingType,
   createDonor,
   bulkCreateDonors,
+  copyDonorsFromYear,
   deleteDonor,
   inviteTeamMember,
   updateTeamMemberPermissions,
@@ -383,20 +384,39 @@ export function renderSettingsView(container) {
         </section>
       </div>
 
-      <!-- 4. Donors List Manager -->
+      <!-- 4. Donors List Manager (Per Fiscal Year!) -->
       <section class="card">
         <div class="card-header">
           <div class="card-title-group">
             <span class="card-icon">👥</span>
-            <h2>헌금 드린 사람 명단 (${state.donors.length}명)</h2>
-            <span class="card-hint">명단에 등록하면 수입 입력 Select에 바로 표시됩니다</span>
+            <h2>${year}년 헌금 드린 사람 명단 (${state.donors.length}명)</h2>
+            <span class="card-hint">매년 독립 관리 · 떠난 분은 삭제하고 새로 오신 분을 추가하세요</span>
           </div>
+          ${(() => {
+            if (!canWriteSettings) return '';
+            const otherYears = Object.entries(state.donorCountsByYear || {})
+              .map(([y, cnt]) => ({ y: Number(y), cnt: Number(cnt) }))
+              .filter(item => item.y !== year && item.cnt > 0)
+              .sort((a, b) => b.y - a.y);
+            if (otherYears.length === 0) return '';
+            const defaultSrc = otherYears.find(o => o.y === year - 1)?.y || otherYears[0].y;
+            return `
+              <div class="copy-donors-bar">
+                <select id="select-copy-donor-year" class="filter-select" style="height:34px;min-width:145px;">
+                  ${otherYears.map(o => `
+                    <option value="${o.y}" ${o.y === defaultSrc ? 'selected' : ''}>${o.y}년 명단 (${o.cnt}명)</option>
+                  `).join('')}
+                </select>
+                <button type="button" id="btn-copy-donors-year" class="btn btn-secondary btn-sm">📋 ${year}년으로 복사</button>
+              </div>
+            `;
+          })()}
         </div>
 
         ${canWriteSettings ? `
           <div class="settings-two-col">
             <form id="add-single-donor-form" class="form-stack">
-              <label style="font-size:0.84rem;font-weight:600;">개별 추가</label>
+              <label style="font-size:0.84rem;font-weight:600;">${year}년 개별 추가</label>
               <div class="form-row-inline">
                 <input id="set-donor-name" type="text" required placeholder="이름 입력 (예: 홍길동 또는 홍길동+김영희)" style="flex:1;" />
                 <button type="submit" class="btn btn-primary btn-sm">추가</button>
@@ -404,7 +424,7 @@ export function renderSettingsView(container) {
             </form>
 
             <form id="bulk-donor-form" class="form-stack">
-              <label style="font-size:0.84rem;font-weight:600;">여러 명 한꺼번에 추가 (줄바꿈 또는 쉼표 구분)</label>
+              <label style="font-size:0.84rem;font-weight:600;">${year}년 여러 명 일괄 추가 (줄바꿈 또는 쉼표 구분)</label>
               <div class="form-row-inline">
                 <textarea id="set-donor-bulk" rows="2" placeholder="홍길동, 김철수, 이영희..." style="flex:1;"></textarea>
                 <button type="submit" class="btn btn-secondary btn-sm">일괄 등록</button>
@@ -414,12 +434,14 @@ export function renderSettingsView(container) {
         ` : ''}
 
         <div class="chip-list" style="margin-top:14px;">
-          ${state.donors.map(d => `
-            <div class="manage-chip donor-manage-chip">
-              <span>${escapeHtml(d.name)}</span>
-              ${canWriteSettings ? `<button class="chip-del" data-del-donor="${d.id}" title="삭제">✕</button>` : ''}
-            </div>
-          `).join('')}
+          ${state.donors.length === 0
+            ? `<div class="empty-state-compact" style="width:100%;">아직 ${year}년 헌금자 명단이 비어 있습니다. 우측 상단 <strong>명단 복사</strong>로 이전 연도 명단을 가져온 뒤 수정해 보세요!</div>`
+            : state.donors.map(d => `
+              <div class="manage-chip donor-manage-chip">
+                <span>${escapeHtml(d.name)}</span>
+                ${canWriteSettings ? `<button class="chip-del" data-del-donor="${d.id}" title="${year}년 명단에서 삭제">✕</button>` : ''}
+              </div>
+            `).join('')}
         </div>
       </section>
 
@@ -870,12 +892,33 @@ export function renderSettingsView(container) {
     });
   });
 
+  document.getElementById('btn-copy-donors-year')?.addEventListener('click', async () => {
+    const srcYear = Number(document.getElementById('select-copy-donor-year')?.value);
+    if (!srcYear) return;
+    if (!confirm(`${srcYear}년 헌금자 명단을 ${year}년 명단으로 복사할까요? (이미 있는 이름은 중복 없이 유지됩니다)`)) return;
+    const btn = document.getElementById('btn-copy-donors-year');
+    btn.disabled = true;
+    btn.textContent = '복사 중...';
+    try {
+      const { copiedCount } = await copyDonorsFromYear(srcYear, year);
+      if (copiedCount > 0) {
+        showToast(`${srcYear}년 명단에서 ${copiedCount}명을 ${year}년으로 복사했습니다! 이제 떠난 분을 삭제하거나 새 분을 추가하세요.`, 'success', 4500);
+      } else {
+        showToast(`${srcYear}년 명단이 이미 ${year}년에 모두 등록되어 있습니다.`, 'info');
+      }
+    } catch (err) {
+      showToast(`명단 복사 실패: ${err.message}`, 'error');
+      btn.disabled = false;
+      btn.textContent = `📋 ${year}년으로 복사`;
+    }
+  });
+
   document.getElementById('add-single-donor-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const name = document.getElementById('set-donor-name').value.trim();
     try {
-      await createDonor({ name });
-      showToast(`"${name}" 님이 헌금자 명단에 추가되었습니다.`, 'success');
+      await createDonor({ name, fiscal_year: year });
+      showToast(`"${name}" 님이 ${year}년 헌금자 명단에 추가되었습니다.`, 'success');
     } catch (err) {
       showToast(`추가 실패: ${err.message}`, 'error');
     }
@@ -887,8 +930,8 @@ export function renderSettingsView(container) {
     const names = raw.split(/[\n,]+/).map(s => s.trim()).filter(Boolean);
     if (!names.length) return;
     try {
-      const count = await bulkCreateDonors(names);
-      showToast(`${count}명의 헌금자가 일괄 등록되었습니다.`, 'success');
+      const count = await bulkCreateDonors(names, year);
+      showToast(`${count}명의 헌금자가 ${year}년 명단에 등록되었습니다.`, 'success');
     } catch (err) {
       showToast(`일괄 등록 실패: ${err.message}`, 'error');
     }
@@ -896,10 +939,10 @@ export function renderSettingsView(container) {
 
   container.querySelectorAll('[data-del-donor]').forEach(btn => {
     btn.addEventListener('click', async () => {
-      if (!confirm('이 헌금자를 명단에서 삭제할까요?')) return;
+      if (!confirm(`이 헌금자를 ${year}년 명단에서만 삭제할까요? (다른 연도 명단에는 영향을 주지 않습니다)`)) return;
       try {
         await deleteDonor(Number(btn.dataset.delDonor));
-        showToast('삭제되었습니다.', 'info');
+        showToast(`${year}년 명단에서 삭제되었습니다.`, 'info');
       } catch (err) {
         showToast(`삭제 실패: ${err.message}`, 'error');
       }
