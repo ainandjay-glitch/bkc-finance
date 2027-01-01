@@ -2257,3 +2257,80 @@ html, body, .app-shell {
     min-width: 0;
   }
 }
+
+/* JSON Backup Restore Button & Preview Modal */
+.btn-restore {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #1d4ed8;
+}
+.btn-restore:hover:not(:disabled) {
+  background: #dbeafe;
+}
+.restore-preview-box {
+  padding: 13px 14px;
+  border-radius: var(--radius-md);
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.restore-file-meta {
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.restore-counts-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.restore-stat {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.restore-stat span {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+.restore-stat strong {
+  font-size: 0.94rem;
+  color: var(--text);
+}
+.restore-option-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  cursor: pointer;
+}
+.restore-option-card input[type="radio"] {
+  margin-top: 3px;
+  accent-color: var(--primary);
+}
+.restore-option-danger {
+  border-color: #fecaca;
+  background: #fff8f8;
+}
+.restore-opt-title {
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--text);
+}
+.restore-opt-desc {
+  font-size: 0.77rem;
+  color: var(--text-muted);
+  margin-top: 2px;
+}

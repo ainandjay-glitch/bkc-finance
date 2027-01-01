@@ -1569,3 +1569,310 @@ export async function updateWorkspaceSettings(patch) {
   if (error) throw error;
   await loadAllData();
 }
+
+export function validateBackupJson(raw) {
+  if (!raw || typeof raw !== 'object') {
+    throw new Error('올바른 JSON 백업 파일 형식이 아닙니다.');
+  }
+  const hasKnownArrays =
+    Array.isArray(raw.offeringTypes) ||
+    Array.isArray(raw.donors) ||
+    Array.isArray(raw.expenseCategories) ||
+    Array.isArray(raw.budgets) ||
+    Array.isArray(raw.incomeBatches) ||
+    Array.isArray(raw.expenses);
+
+  if (!hasKnownArrays) {
+    throw new Error('BKC Finance 백업 데이터가 포함되어 있지 않습니다.');
+  }
+
+  const fiscalYear = Number(raw.fiscalYear) || state.selectedYear;
+  return {
+    exportedAt: raw.exportedAt || null,
+    fiscalYear,
+    offeringTypes: Array.isArray(raw.offeringTypes) ? raw.offeringTypes : [],
+    donors: Array.isArray(raw.donors) ? raw.donors : [],
+    expenseCategories: Array.isArray(raw.expenseCategories) ? raw.expenseCategories : [],
+    budgets: Array.isArray(raw.budgets) ? raw.budgets : [],
+    incomeBatches: Array.isArray(raw.incomeBatches) ? raw.incomeBatches : [],
+    incomeItems: Array.isArray(raw.incomeItems) ? raw.incomeItems : [],
+    expenses: Array.isArray(raw.expenses) ? raw.expenses : [],
+    expenseLinks: Array.isArray(raw.expenseLinks) ? raw.expenseLinks : [],
+  };
+}
+
+/**
+ * Restores a validated BKC Finance JSON backup into Supabase Cloud.
+ * mode: 'merge' (adds missing items, skips exact duplicates) | 'replace_year' (replaces data for backup.fiscalYear)
+ */
+export async function restoreFromJsonBackup(rawBackup, { mode = 'merge' } = {}) {
+  const backup = validateBackupJson(rawBackup);
+  const year = backup.fiscalYear;
+  const stats = {
+    offeringTypes: 0,
+    donors: 0,
+    expenseCategories: 0,
+    budgets: 0,
+    incomeBatches: 0,
+    incomeItems: 0,
+    expenses: 0,
+    skippedDuplicates: 0,
+  };
+
+  // 1. Upsert offering_types & build oldId -> newId map
+  if (backup.offeringTypes.length > 0) {
+    const otRows = backup.offeringTypes
+      .filter(o => o && o.name)
+      .map(o => ({
+        name: String(o.name).trim(),
+        color: o.color || '#e11d48',
+        sort_order: Number(o.sort_order || 0),
+        payment_method: ['deposit', 'cash', 'card'].includes(o.payment_method)
+          ? o.payment_method
+          : getOfferingPaymentMethod(o),
+        is_active: o.is_active !== false,
+      }));
+    if (otRows.length) {
+      const { error } = await supabase
+        .from('offering_types')
+        .upsert(otRows, { onConflict: 'name' });
+      if (error) throw error;
+      stats.offeringTypes = otRows.length;
+    }
+  }
+  const { data: liveOTs, error: otFetchErr } = await supabase.from('offering_types').select('*');
+  if (otFetchErr) throw otFetchErr;
+  const liveOTByName = new Map((liveOTs || []).map(o => [o.name, o.id]));
+  const otIdMap = new Map();
+  for (const oldOT of backup.offeringTypes) {
+    if (oldOT?.id != null && liveOTByName.has(oldOT.name)) {
+      otIdMap.set(Number(oldOT.id), liveOTByName.get(oldOT.name));
+    }
+  }
+
+  // 2. Upsert donors & build oldId -> newId map
+  if (backup.donors.length > 0) {
+    const donorRows = backup.donors
+      .filter(d => d && d.name)
+      .map(d => ({
+        name: String(d.name).trim(),
+        note: d.note || null,
+        is_active: d.is_active !== false,
+      }));
+    if (donorRows.length) {
+      const { error } = await supabase
+        .from('donors')
+        .upsert(donorRows, { onConflict: 'name' });
+      if (error) throw error;
+      stats.donors = donorRows.length;
+    }
+  }
+  const { data: liveDonors, error: dnFetchErr } = await supabase.from('donors').select('*');
+  if (dnFetchErr) throw dnFetchErr;
+  const liveDonorByName = new Map((liveDonors || []).map(d => [d.name, d.id]));
+  const donorIdMap = new Map();
+  for (const oldD of backup.donors) {
+    if (oldD?.id != null && liveDonorByName.has(oldD.name)) {
+      donorIdMap.set(Number(oldD.id), liveDonorByName.get(oldD.name));
+    }
+  }
+
+  // 3. Upsert expense_categories & build oldId -> newId map
+  if (backup.expenseCategories.length > 0) {
+    const catRows = backup.expenseCategories
+      .filter(c => c && c.code && c.name)
+      .map(c => ({
+        code: String(c.code).trim(),
+        name: String(c.name).trim(),
+        color: c.color || '#6366f1',
+        sort_order: Number(c.sort_order || 0),
+        is_active: c.is_active !== false,
+      }));
+    if (catRows.length) {
+      const { error } = await supabase
+        .from('expense_categories')
+        .upsert(catRows, { onConflict: 'code,name' });
+      if (error) throw error;
+      stats.expenseCategories = catRows.length;
+    }
+  }
+  const { data: liveCats, error: catFetchErr } = await supabase.from('expense_categories').select('*');
+  if (catFetchErr) throw catFetchErr;
+  const liveCatByKey = new Map((liveCats || []).map(c => [`${c.code}__${c.name}`, c.id]));
+  const catIdMap = new Map();
+  for (const oldC of backup.expenseCategories) {
+    const key = `${oldC?.code}__${oldC?.name}`;
+    if (oldC?.id != null && liveCatByKey.has(key)) {
+      catIdMap.set(Number(oldC.id), liveCatByKey.get(key));
+    }
+  }
+
+  // 4. If replace_year mode, clear existing year records first (cascades child items & links)
+  if (mode === 'replace_year') {
+    const [delInc, delExp, delBud] = await Promise.all([
+      supabase.from('income_batches').delete().eq('fiscal_year', year),
+      supabase.from('expenses').delete().eq('fiscal_year', year),
+      supabase.from('budgets').delete().eq('fiscal_year', year),
+    ]);
+    if (delInc.error) throw delInc.error;
+    if (delExp.error) throw delExp.error;
+    if (delBud.error) throw delBud.error;
+  }
+
+  // 5. Restore budgets (remapped to live category IDs)
+  if (backup.budgets.length > 0) {
+    const now = new Date().toISOString();
+    const budgetRows = backup.budgets
+      .map(b => {
+        const mappedCatId = catIdMap.get(Number(b.category_id));
+        if (!mappedCatId) return null;
+        return {
+          fiscal_year: Number(b.fiscal_year || year),
+          category_id: mappedCatId,
+          annual_budget: Number(b.annual_budget || 0),
+          warning_threshold_pct: Number(b.warning_threshold_pct || 90),
+          notes: b.notes || null,
+          updated_at: now,
+        };
+      })
+      .filter(Boolean);
+
+    if (budgetRows.length) {
+      const { error } = await supabase
+        .from('budgets')
+        .upsert(budgetRows, { onConflict: 'fiscal_year,category_id' });
+      if (error) throw error;
+      stats.budgets = budgetRows.length;
+    }
+  }
+
+  // 6. Restore income_batches & income_items
+  let existingBatchKeys = new Set();
+  if (mode === 'merge') {
+    const { data: exBatches } = await supabase
+      .from('income_batches')
+      .select('title, entry_date')
+      .eq('fiscal_year', year);
+    existingBatchKeys = new Set((exBatches || []).map(b => `${b.entry_date}__${b.title}`));
+  }
+
+  const itemsByOldBatch = new Map();
+  for (const it of backup.incomeItems) {
+    const bid = Number(it.batch_id);
+    if (!itemsByOldBatch.has(bid)) itemsByOldBatch.set(bid, []);
+    itemsByOldBatch.get(bid).push(it);
+  }
+
+  for (const oldBatch of backup.incomeBatches) {
+    if (!oldBatch?.title || !oldBatch?.entry_date) continue;
+    const dupKey = `${oldBatch.entry_date}__${oldBatch.title}`;
+    if (mode === 'merge' && existingBatchKeys.has(dupKey)) {
+      stats.skippedDuplicates++;
+      continue;
+    }
+
+    const { data: insertedBatch, error: bErr } = await supabase
+      .from('income_batches')
+      .insert({
+        title: String(oldBatch.title).trim(),
+        entry_date: oldBatch.entry_date,
+        manual_amount: oldBatch.manual_amount != null ? Number(oldBatch.manual_amount) : null,
+        notes: oldBatch.notes || null,
+        created_by: state.user?.id || null,
+      })
+      .select('id')
+      .single();
+    if (bErr) throw bErr;
+    stats.incomeBatches++;
+
+    const childItems = itemsByOldBatch.get(Number(oldBatch.id)) || [];
+    if (childItems.length > 0) {
+      const mappedItems = childItems.map((it, idx) => ({
+        batch_id: insertedBatch.id,
+        offering_type_id: otIdMap.get(Number(it.offering_type_id)) || null,
+        donor_id: donorIdMap.get(Number(it.donor_id)) || null,
+        amount: Number(it.amount || 0),
+        memo: it.memo || null,
+        sort_order: Number(it.sort_order ?? idx),
+      }));
+      const { error: iErr } = await supabase.from('income_items').insert(mappedItems);
+      if (iErr) throw iErr;
+      stats.incomeItems += mappedItems.length;
+    }
+  }
+
+  // 7. Restore expenses & expense_category_links
+  let existingExpenseKeys = new Set();
+  if (mode === 'merge') {
+    const { data: exExpenses } = await supabase
+      .from('expenses')
+      .select('source, expense_date, amount')
+      .eq('fiscal_year', year);
+    existingExpenseKeys = new Set(
+      (exExpenses || []).map(e => `${e.expense_date}__${e.source}__${Number(e.amount).toFixed(2)}`)
+    );
+  }
+
+  const linksByOldExpense = new Map();
+  for (const lk of backup.expenseLinks) {
+    const eid = Number(lk.expense_id);
+    if (!linksByOldExpense.has(eid)) linksByOldExpense.set(eid, []);
+    linksByOldExpense.get(eid).push(lk);
+  }
+
+  for (const oldExp of backup.expenses) {
+    if (!oldExp?.source || !oldExp?.expense_date) continue;
+    const dupKey = `${oldExp.expense_date}__${oldExp.source}__${Number(oldExp.amount || 0).toFixed(2)}`;
+    if (mode === 'merge' && existingExpenseKeys.has(dupKey)) {
+      stats.skippedDuplicates++;
+      continue;
+    }
+
+    const { data: insertedExp, error: eErr } = await supabase
+      .from('expenses')
+      .insert({
+        source: String(oldExp.source).trim(),
+        amount: Number(oldExp.amount || 0),
+        expense_date: oldExp.expense_date,
+        notes: oldExp.notes || null,
+        created_by: state.user?.id || null,
+      })
+      .select('id')
+      .single();
+    if (eErr) throw eErr;
+    stats.expenses++;
+
+    const childLinks = linksByOldExpense.get(Number(oldExp.id)) || [];
+    const mappedLinks = childLinks
+      .map(lk => {
+        const mappedCatId = catIdMap.get(Number(lk.category_id));
+        if (!mappedCatId) return null;
+        return {
+          expense_id: insertedExp.id,
+          category_id: mappedCatId,
+          allocated_amount: lk.allocated_amount != null ? Number(lk.allocated_amount) : null,
+        };
+      })
+      .filter(Boolean);
+
+    if (mappedLinks.length > 0) {
+      const { error: lkErr } = await supabase.from('expense_category_links').insert(mappedLinks);
+      if (lkErr) throw lkErr;
+    }
+  }
+
+  // 8. Record audit log & reload selected fiscal year
+  const modeLabel = mode === 'replace_year' ? '연도 덮어쓰기' : '병합';
+  await recordAuditAndUndo({
+    action: 'update',
+    entity_type: 'backup_restore',
+    entity_id: String(year),
+    summary: `JSON 백업 복원 (${year}년 · ${modeLabel}): 수입 ${stats.incomeBatches}건(세부 ${stats.incomeItems}건), 지출 ${stats.expenses}건, 예산 ${stats.budgets}건`,
+    undoable: false,
+  });
+
+  state.selectedYear = year;
+  state.selectedBatchId = null;
+  await loadAllData();
+  return { year, stats };
+}

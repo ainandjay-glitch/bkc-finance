@@ -25,6 +25,8 @@ import {
   updateMemberDisplayName,
   removeTeamMember,
   updateWorkspaceSettings,
+  validateBackupJson,
+  restoreFromJsonBackup,
 } from '../state.js';
 import { exportFullExcel } from '../exportExcel.js';
 import {
@@ -32,6 +34,7 @@ import {
   escapeHtml,
   formatDateTime,
   formatGBPShort,
+  openModal,
   renderPill,
   showToast,
   tagLabel,
@@ -515,6 +518,10 @@ export function renderSettingsView(container) {
           <div class="export-actions">
             <button id="btn-settings-excel" class="btn btn-primary" style="width:100%;">📥 ${year}년 회계 내역 Excel (.xlsx) 다운로드</button>
             <button id="btn-settings-json" class="btn btn-secondary" style="width:100%;">💾 JSON 원본 백업 다운로드</button>
+            ${admin ? `
+              <button id="btn-settings-restore-json" class="btn btn-restore" style="width:100%;">📤 JSON 백업 파일에서 복원 (Restore)</button>
+              <input id="input-restore-json-file" type="file" accept=".json,application/json" class="hidden" />
+            ` : ''}
           </div>
           <div class="sync-info-box">
             <div><strong>내 계정:</strong> ${escapeHtml(getMemberDisplayName())} (${escapeHtml(state.user?.email || '')} · ${escapeHtml(getPermissionSummaryLabel(state.member))})</div>
@@ -924,9 +931,10 @@ export function renderSettingsView(container) {
     });
   });
 
-  document.getElementById('btn-settings-excel')?.addEventListener('click', exportFullExcel);
-  document.getElementById('btn-settings-json')?.addEventListener('click', () => {
+  const downloadJsonBackup = (filenameSuffix = 'backup') => {
     const backup = {
+      app: 'BKC Finance',
+      version: 1,
       exportedAt: new Date().toISOString(),
       fiscalYear: state.selectedYear,
       offeringTypes: state.offeringTypes,
@@ -942,9 +950,135 @@ export function renderSettingsView(container) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `BKC_Finance_${state.selectedYear}_backup.json`;
+    a.download = `BKC_Finance_${state.selectedYear}_${filenameSuffix}.json`;
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  document.getElementById('btn-settings-excel')?.addEventListener('click', exportFullExcel);
+  document.getElementById('btn-settings-json')?.addEventListener('click', () => {
+    downloadJsonBackup('backup');
     showToast('JSON 백업 파일이 다운로드되었습니다.', 'success');
+  });
+
+  if (admin) {
+    const restoreBtn = document.getElementById('btn-settings-restore-json');
+    const fileInput = document.getElementById('input-restore-json-file');
+
+    restoreBtn?.addEventListener('click', () => {
+      if (fileInput) {
+        fileInput.value = '';
+        fileInput.click();
+      }
+    });
+
+    fileInput?.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const parsed = JSON.parse(text);
+        const validated = validateBackupJson(parsed);
+        openRestorePreviewModal(file.name, validated, parsed, downloadJsonBackup);
+      } catch (err) {
+        showToast(`백업 파일 읽기 실패: ${err.message}`, 'error', 4500);
+      }
+    });
+  }
+}
+
+function openRestorePreviewModal(fileName, backup, rawParsed, downloadSafetyBackup) {
+  const close = openModal(`
+    <div class="modal-header">
+      <h3>📤 JSON 백업 파일 복원</h3>
+      <button class="btn-close" data-modal-close>✕</button>
+    </div>
+    <div class="form-stack">
+      <div class="restore-preview-box">
+        <div class="restore-file-meta">
+          <div><strong>파일명:</strong> ${escapeHtml(fileName)}</div>
+          <div><strong>백업 연도:</strong> ${backup.fiscalYear}년</div>
+          ${backup.exportedAt ? `<div><strong>백업 일시:</strong> ${formatDateTime(backup.exportedAt)}</div>` : ''}
+        </div>
+        <div class="restore-counts-grid">
+          <div class="restore-stat"><span>수입 시트</span><strong>${backup.incomeBatches.length}건</strong></div>
+          <div class="restore-stat"><span>헌금 세부</span><strong>${backup.incomeItems.length}건</strong></div>
+          <div class="restore-stat"><span>지출 내역</span><strong>${backup.expenses.length}건</strong></div>
+          <div class="restore-stat"><span>연간 예산</span><strong>${backup.budgets.length}건</strong></div>
+          <div class="restore-stat"><span>지출 코드</span><strong>${backup.expenseCategories.length}개</strong></div>
+          <div class="restore-stat"><span>헌금자</span><strong>${backup.donors.length}명</strong></div>
+        </div>
+      </div>
+
+      <div class="field">
+        <label>복원 방식 선택</label>
+        <label class="restore-option-card">
+          <input type="radio" name="restore-mode" value="merge" checked />
+          <div>
+            <div class="restore-opt-title">병합 복원 (권장 · 안전)</div>
+            <div class="restore-opt-desc">현재 데이터를 삭제하지 않고 누락된 항목만 안전하게 추가합니다. (동일 날짜·항목 중복 자동 제외)</div>
+          </div>
+        </label>
+        <label class="restore-option-card restore-option-danger">
+          <input type="radio" name="restore-mode" value="replace_year" />
+          <div>
+            <div class="restore-opt-title">${backup.fiscalYear}년 덮어쓰기 복원 (완전 복원)</div>
+            <div class="restore-opt-desc">${backup.fiscalYear}년의 기존 수입·지출·예산을 지우고 이 백업 파일 시점으로 완전히 복원합니다. (다른 연도는 유지)</div>
+          </div>
+        </label>
+      </div>
+
+      <label id="restore-safety-wrap" class="switch-label hidden" style="padding:10px 12px;background:#fffbeb;border:1px solid #fcd34d;border-radius:8px;white-space:normal;">
+        <input type="checkbox" id="chk-safety-backup" checked />
+        <span style="font-size:0.82rem;color:#92400e;">덮어쓰기 전, 현재 데이터를 안전 JSON 백업 파일로 자동 다운로드</span>
+      </label>
+
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" data-modal-close>취소</button>
+        <button type="button" id="btn-confirm-restore" class="btn btn-primary">복원 실행</button>
+      </div>
+    </div>
+  `, { maxWidth: '540px' });
+
+  const safetyWrap = document.getElementById('restore-safety-wrap');
+  const confirmBtn = document.getElementById('btn-confirm-restore');
+
+  document.querySelectorAll('input[name="restore-mode"]').forEach(radio => {
+    radio.addEventListener('change', () => {
+      const isReplace = radio.value === 'replace_year' && radio.checked;
+      safetyWrap?.classList.toggle('hidden', !isReplace);
+      if (confirmBtn) {
+        confirmBtn.textContent = isReplace ? `${backup.fiscalYear}년 덮어쓰기 복원 실행` : '병합 복원 실행';
+      }
+    });
+  });
+
+  confirmBtn?.addEventListener('click', async () => {
+    const mode = document.querySelector('input[name="restore-mode"]:checked')?.value || 'merge';
+    if (mode === 'replace_year') {
+      if (!confirm(`정말 ${backup.fiscalYear}년의 기존 수입·지출·예산 데이터를 이 백업 파일로 완전히 덮어쓰시겠습니까?`)) {
+        return;
+      }
+      if (document.getElementById('chk-safety-backup')?.checked) {
+        downloadSafetyBackup(`pre_restore_${Date.now()}`);
+      }
+    }
+
+    confirmBtn.disabled = true;
+    confirmBtn.textContent = '복원 중...';
+    try {
+      const { year, stats } = await restoreFromJsonBackup(rawParsed, { mode });
+      close();
+      const dupMsg = stats.skippedDuplicates > 0 ? ` (중복 ${stats.skippedDuplicates}건 건너뜀)` : '';
+      showToast(
+        `${year}년 백업 복원 완료! 수입 ${stats.incomeBatches}건(세부 ${stats.incomeItems}건), 지출 ${stats.expenses}건, 예산 ${stats.budgets}건${dupMsg}`,
+        'success',
+        5500
+      );
+    } catch (err) {
+      showToast(`복원 실패: ${err.message}`, 'error', 5000);
+      confirmBtn.disabled = false;
+      confirmBtn.textContent = '복원 실행';
+    }
   });
 }
