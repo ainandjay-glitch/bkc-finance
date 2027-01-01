@@ -2,17 +2,17 @@ import { CURRENCY_SYMBOL } from './config.js';
 
 export const MONTHS = [
   { num: 1, name: 'January', short: 'Jan', ko: '1월', quarter: 1, color: '#2563eb' },
-  { num: 2, name: 'February', short: 'Feb', ko: '2월', quarter: 1, color: '#2563eb' },
-  { num: 3, name: 'March', short: 'Mar', ko: '3월', quarter: 1, color: '#2563eb' },
-  { num: 4, name: 'April', short: 'Apr', ko: '4월', quarter: 2, color: '#16a34a' },
-  { num: 5, name: 'May', short: 'May', ko: '5월', quarter: 2, color: '#16a34a' },
-  { num: 6, name: 'June', short: 'Jun', ko: '6월', quarter: 2, color: '#16a34a' },
-  { num: 7, name: 'July', short: 'Jul', ko: '7월', quarter: 3, color: '#d97706' },
-  { num: 8, name: 'August', short: 'Aug', ko: '8월', quarter: 3, color: '#d97706' },
-  { num: 9, name: 'September', short: 'Sep', ko: '9월', quarter: 3, color: '#d97706' },
-  { num: 10, name: 'October', short: 'Oct', ko: '10월', quarter: 4, color: '#dc2626' },
-  { num: 11, name: 'November', short: 'Nov', ko: '11월', quarter: 4, color: '#dc2626' },
-  { num: 12, name: 'December', short: 'Dec', ko: '12월', quarter: 4, color: '#dc2626' },
+  { num: 2, name: 'February', short: 'Feb', ko: '2월', quarter: 1, color: '#ec4899' },
+  { num: 3, name: 'March', short: 'Mar', ko: '3월', quarter: 1, color: '#10b981' },
+  { num: 4, name: 'April', short: 'Apr', ko: '4월', quarter: 2, color: '#f59e0b' },
+  { num: 5, name: 'May', short: 'May', ko: '5월', quarter: 2, color: '#8b5cf6' },
+  { num: 6, name: 'June', short: 'Jun', ko: '6월', quarter: 2, color: '#06b6d4' },
+  { num: 7, name: 'July', short: 'Jul', ko: '7월', quarter: 3, color: '#ef4444' },
+  { num: 8, name: 'August', short: 'Aug', ko: '8월', quarter: 3, color: '#84cc16' },
+  { num: 9, name: 'September', short: 'Sep', ko: '9월', quarter: 3, color: '#f97316' },
+  { num: 10, name: 'October', short: 'Oct', ko: '10월', quarter: 4, color: '#6366f1' },
+  { num: 11, name: 'November', short: 'Nov', ko: '11월', quarter: 4, color: '#14b8a6' },
+  { num: 12, name: 'December', short: 'Dec', ko: '12월', quarter: 4, color: '#be123c' },
 ];
 
 export const TAG_COLORS = [
